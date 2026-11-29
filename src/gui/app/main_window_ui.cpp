@@ -266,7 +266,7 @@ QDockWidget *MainWindow::addPanelDock(const QString &title, const QString &objec
     }
     dock->setWidget(body);
     if (qobject_cast<QOpenGLWidget *>(content) != nullptr) {
-        configureNativeRenderHost(*body);
+        configureNativeRenderHost(*dock);
     }
     addDockWidget(area, dock);
     dockWidgets_.push_back(dock);

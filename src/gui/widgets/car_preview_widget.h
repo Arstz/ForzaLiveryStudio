@@ -89,6 +89,7 @@ protected:
     void paintGL() override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -123,6 +124,7 @@ private:
     QMatrix4x4 cameraProjection() const;
     QSize liveryTextureSize() const;
     QTransform liveryWorldToScreen(const QSize &textureSize) const;
+    void refreshFramebufferForWindow();
     void fitCameraToModel();
     void invalidateCachedLivery();
     void updateModelStatus();
@@ -174,6 +176,7 @@ private:
     ShapeGeometryStore geometry_;
     CarModelRenderer carRenderer_;
     CarModelRenderer wheelRenderer_;
+    const QBackingStore *framebufferBackingStore_ = nullptr;
     std::shared_ptr<WheelPreviewState> wheelPreview_;
     fls::PaintFinishLibrary paintFinishes_;
     bool geometryLoaded_ = false;

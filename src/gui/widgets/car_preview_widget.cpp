@@ -2508,6 +2508,12 @@ void CarPreviewWidget::resizeEvent(QResizeEvent *event) {
     partDepthViewProjection_.reset();
     layoutOverlayControls();
     QOpenGLWidget::resizeEvent(event);
+    framebufferBackingStore_ = isValid() && !event->size().isEmpty() ? backingStore() : nullptr;
+}
+
+void CarPreviewWidget::showEvent(QShowEvent *event) {
+    QOpenGLWidget::showEvent(event);
+    QTimer::singleShot(0, this, &CarPreviewWidget::refreshFramebufferForWindow);
 }
 
 void CarPreviewWidget::setLoadCarTextures(bool enabled) {
@@ -2575,6 +2581,17 @@ QTransform CarPreviewWidget::liveryWorldToScreen(const QSize &textureSize) const
     transform.translate(textureSize.width() * 0.5, textureSize.height() * 0.5);
     transform.scale(liveryTextureScale_, liveryTextureScale_);
     return transform;
+}
+
+void CarPreviewWidget::refreshFramebufferForWindow() {
+    if (!isVisible() || size().isEmpty() || framebufferBackingStore_ == backingStore()) {
+        return;
+    }
+
+    // The framebuffer texture belongs to the window's compositor even when the GL context is shared.
+    QResizeEvent event(size(), size());
+    resizeEvent(&event);
+    update();
 }
 
 void CarPreviewWidget::fitCameraToModel() {
