@@ -91,21 +91,21 @@ See [developer guide](docs/DEV.md) for detailed build and development instructio
 
 Encoder/decoder should be pretty robust now, PGS, WGS and LIV can be read without errors, at least on everything tested so far. Car models can be loaded with some inconsistencies, but UV unwrap should be correct for almost all.
 
-| Version     | Group          | Livery        |
-|-------------|----------------|---------------| 
-| Horizon 6   | Import/Export  | Import/Export |
-| Motosport 23| Import/Export  | Import/Export |
-| Horizon 5   | Import/Export  | Import/Export |
-| Horizon 4   | Import/Export  | Import/Export |
-| Motosport 7 | Import/Export  | Import/Export |
-| Horizon 3   | Import/Export  | Import/Export |
-| Motosport 6 | Import/Export  | Import/Export |
-| Horizon 2   | Import/Export  | Import/Export |
-| Motosport 5 | Import/Export  | Import/Export |
-| Horizon 1   | Import         | Import        |
-| Motosport 4 | Import         | Import        |
-| Motosport 3 | Import         | Import        |
-| Motosport 2 | Import         | Import        |
+| Version     | Group          | Livery        | Container     |
+|-------------|----------------|---------------|---------------| 
+| Horizon 6   | Import/Export  | Import/Export | PGS           |
+| Motosport 23| Import/Export  | Import/Export | PGS, WGS      |
+| Horizon 5   | Import/Export  | Import/Export | PGS, WGS      |
+| Horizon 4   | Import/Export  | Import/Export | PGS, WGS      |
+| Motosport 7 | Import/Export  | Import/Export | PGS, WGS      |
+| Horizon 3   | Import/Export  | Import/Export | PGS, WGS      |
+| Motosport 6 | Import/Export  | Import/Export | PGS           |
+| Horizon 2   | Import/Export  | Import/Export | LIV/LVG       |
+| Motosport 5 | Import/Export  | Import/Export | LIV/LVG       |
+| Horizon 1   | Import/Export  | Import/Export | LIV/LVG       |
+| Motosport 4 | Import/Export  | Import/Export | LIV/LVG       |
+| Motosport 3 | Import/Export  | Import/Export | LIV/LVG       |
+| Motosport 2 | Import/Export  | Import/Export | LIV/LVG       |
 
 *360 titles have export support but it is not stable
 

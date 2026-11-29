@@ -398,11 +398,11 @@ void setHeaderCreationTime(HeaderMetadata &header, const QDateTime &createdAt) {
     header.fieldBlock.replace(0, fields.size(), fields);
 }
 
-void prepareHorizonHeader(HeaderMetadata &header, const WgsExportTarget &target, const QDateTime &createdAt,
-                          QMap<QString, QByteArray> &blobs) {
+void prepareWgsHeader(HeaderMetadata &header, const WgsExportTarget &target, const QDateTime &createdAt,
+                      QMap<QString, QByteArray> &blobs) {
     const bool livery = target.kind == WgsAssetKind::Livery;
 
-    switch (target.game) {
+    switch (target.encodingGame()) {
     case ExportGameVersion::Horizon3:
         if (livery) {
             header.trailing = QByteArray(kFh3LiveryHeaderTailPrefixSize, '\0');
@@ -416,7 +416,10 @@ void prepareHorizonHeader(HeaderMetadata &header, const WgsExportTarget &target,
         }
         break;
     case ExportGameVersion::Horizon5:
-        if (livery && header.typeValue == 0) {
+        if (!livery) {
+            header.sectionPrefix[0] = '\x01';
+            header.trailing.clear();
+        } else if (header.typeValue == 0) {
             header.trailing = QByteArray(kFh5PaintOnlyHeaderTailSize, '\0');
         }
         break;
@@ -581,7 +584,7 @@ WgsAppendResult appendWgsContainer(const WgsExportTarget &target, const QMap<QSt
     QDateTime createdAt = QDateTime::currentDateTimeUtc();
     const QString name = newContainerName(append, createdAt);
     QMap<QString, QByteArray> stagedBlobs = blobs;
-    prepareHorizonHeader(header, target, createdAt, stagedBlobs);
+    prepareWgsHeader(header, target, createdAt, stagedBlobs);
     const QUuid folderId = QUuid::createUuid();
     const QString folderName = folderId.toString(QUuid::Id128).toUpper();
     const QTemporaryDir temporary(profile.filePath(QStringLiteral(".fls-wgs-stage-XXXXXX")));

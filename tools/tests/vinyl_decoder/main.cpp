@@ -5,6 +5,7 @@
 
 #include <QtCore>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
@@ -401,12 +402,13 @@ bool testLiveryLockedTransformFrames() {
         && validTransform(masked) && validTransform(plain);
 }
 
-bool testUnmarkedLegacyLiveryTransform() {
+bool testUnmarkedLegacyLiveryTransform(const QByteArray &descriptor) {
     QByteArray body;
     appendMarkerlessGroupHeader(body, 2, 0x02);
     appendShape(body, kLegacyShapeMarker, false);
-    body.append(QByteArray::fromHex("80ad524036d5b142120f1e3fbccc7e42"));
-    body.append('\0');
+    const QByteArray transform = QByteArray::fromHex("80ad524036d5b142120f1e3fffcc7e42");
+    body.append(transform);
+    body.append(descriptor);
     appendMarkerlessGroupHeader(body, 2, 0x00);
     appendShape(body, kLegacyShapeMarker, false);
     appendShape(body, kLegacyShapeMarker, false);
@@ -421,8 +423,8 @@ bool testUnmarkedLegacyLiveryTransform() {
         if (std::abs(group.px - 3.291839599609375) < 1e-6
             && std::abs(group.py - 88.91642761230469) < 1e-6
             && std::abs(group.sx - 0.6174174547195435) < 1e-6
-            && std::abs(group.rot - 63.69993591308594) < 1e-6) {
-            found = true;
+            && std::abs(group.rot - fls::detail::readLeFloat(transform, 12)) < 1e-6) {
+            found = !group.isMask;
         }
         for (const auto &item : group.items) {
             if (!item.isShape()) {
@@ -431,7 +433,7 @@ bool testUnmarkedLegacyLiveryTransform() {
         }
     };
     inspect(sections.front().subtree);
-    if (!found || shapes.size() != 3) {
+    if (!found || shapes.size() != 3 || std::ranges::any_of(shapes, [](const auto *shape) { return shape->isMask; })) {
         qCritical() << "unmarked legacy transform alignment" << found << shapes.size();
         return false;
     }
@@ -535,6 +537,7 @@ int main(int argc, char *argv[]) {
     return testGeneration1MarkerlessRoot()
         && testGeneration2MaskFraming() && testGeneration3TrailingMasks()
         && testShapeIdAliases() && testStandaloneTransformTrailer()
-        && testLiveryLockedTransformFrames() && testUnmarkedLegacyLiveryTransform()
+        && testLiveryLockedTransformFrames() && testUnmarkedLegacyLiveryTransform(QByteArray(1, '\0'))
+        && testUnmarkedLegacyLiveryTransform(QByteArray::fromHex("011122334455667788"))
         && testFM2023LargeChildBitmap() && testRootScaleAttributes() ? 0 : 1;
 }

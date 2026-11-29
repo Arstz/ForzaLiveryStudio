@@ -156,6 +156,10 @@ void testOpaqueFields() {
     require(changed.mid(body + 12, 15) == block.mid(body + 12, 15), "opaque scalar bytes preserved");
     require(changed.mid(body + 35, 5) == block.mid(body + 35, 5), "opaque record tail preserved");
     require(changed.mid(unknown, 40) == block.mid(unknown, 40), "unknown slot preserved");
+    block[block.size() - 1] = '\0';
+    project.liveryPaint = fls::decodePositionalPaint(block, "FH5");
+    require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, fls::ExportGameVersion::Horizon5)) == block,
+            "native zero paint tail preserved through export");
     auto malformed = block;
     malformed[1] = '\x02';
     bool rejected = false;

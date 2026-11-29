@@ -806,9 +806,14 @@ std::optional<TransformRecord> readUnmarkedLiveryTransform(const QByteArray &dat
     if (!transform) {
         return std::nullopt;
     }
-    if (const auto attributes = detail::readVinylScaleAttributes(data, pos + size, end)) {
-        transform->sy = *attributes->scaleY;
-        transform->hasSy = true;
+    if (const auto attributes = detail::readVinylAttributes(data, pos + size, end);
+        attributes && (!attributes->identity.isEmpty() || attributes->scaleY)
+        && groupAtOrAfterControlByte(data, pos + size + attributes->size, end, true,
+                                     kLegacyShapeMarker, kGeneration1TransformMarker)) {
+        if (attributes->scaleY) {
+            transform->sy = *attributes->scaleY;
+            transform->hasSy = true;
+        }
         flags = attributes->flags & 0x40;
         size += attributes->size;
     }
@@ -1168,7 +1173,7 @@ int walkStep(const QByteArray &layerData, int pos, int end, WalkState &s,
     if (liveryDialect) {
         if (auto liveryTransform = readLiveryTransform(layerData, pos, end,
                                                        invertOddLiveryRotation, shapeMarker)) {
-            if (!liveryTransform->marker.isEmpty()
+            if (trailingMaskState && !liveryTransform->marker.isEmpty()
                 && (static_cast<quint8>(liveryTransform->marker[0]) & 0x01)) {
                 markPreviousShapeAsMask(s, true);
             }
@@ -1224,7 +1229,7 @@ int walkStep(const QByteArray &layerData, int pos, int end, WalkState &s,
         s.pendingMask = true;
         s.pendingTransformPrefix.clear();
     } else if (byte == 0x01 || byte == 0x02 || byte == 0x03 || byte == 0x0f || byte == 0xff) {
-        s.pendingFlags |= byte;
+        s.pendingFlags |= byte & ~0x40;
         s.pendingTransformPrefix.clear();
     } else {
         s.pendingTransformPrefix = byte != 0 ? layerData.mid(pos, 1) : QByteArray();

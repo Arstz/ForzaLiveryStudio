@@ -29,6 +29,9 @@ namespace {
 
 constexpr int kCurrentLiverySectionCount = 11;
 constexpr quint32 kEarlyLiveryVersion = 7;
+constexpr int kHorizonInformationOffset = 25;
+constexpr int kHorizonInformationVersionOffset = kHorizonInformationOffset + 4;
+constexpr int kHorizonInformationEnd = kHorizonInformationVersionOffset + sizeof(quint32);
 constexpr int kMotorsportInformationOffset = 41;
 
 QString resolveLiveryPath(const QString &folderOrFile) {
@@ -146,6 +149,23 @@ void resolveLiveryRecords(LiveryPayload &payload) {
     payload.sectionCounts.resize(defaultSectionCount);
 }
 
+void resolveHorizonRecordDialect(LiveryPayload &payload) {
+    const QByteArray &raw = payload.raw;
+    if (payload.legacyRecords || raw.size() < kHorizonInformationEnd || !raw.startsWith("vlrc")
+        || detail::readLeU32(raw, 4) != 1 || raw.mid(kHorizonInformationOffset, 4) != "yrvl") {
+        return;
+    }
+
+    const QVector<int> &counts = payload.sectionCounts;
+    const auto matchesCounters = [&](bool legacy) {
+        const auto stream = detail::readVinylRecordStream(payload.body, legacy);
+        const auto sections = detail::mapVinylSections(stream, counts, counts.size());
+
+        return stream.complete && std::ranges::equal(sections, counts, {}, &detail::VinylSectionSpan::shapeCount);
+    };
+    payload.legacyRecords = matchesCounters(true) && !matchesCounters(false);
+}
+
 LiveryPayload parseInflatedLiveryPayloadImpl(const QByteArray &raw) {
     LiveryPayload payload;
     payload.raw = raw;
@@ -163,9 +183,9 @@ LiveryPayload parseInflatedLiveryPayloadImpl(const QByteArray &raw) {
         throw std::runtime_error("C_livery has no embedded gyvl chunk");
     }
     payload.gyvlOffset = gyvl;
-    payload.legacyRecords = payload.raw.size() >= 33
+    payload.legacyRecords = payload.raw.size() >= kHorizonInformationEnd
         && detail::readLeU32(payload.raw, 4) == 1
-        && detail::readLeU32(payload.raw, 29) <= kEarlyLiveryVersion;
+        && detail::readLeU32(payload.raw, kHorizonInformationVersionOffset) <= kEarlyLiveryVersion;
 
     const int bodyStart = gyvl + 0x15;
     const quint32 artworkSize = gyvl >= 4 ? detail::readLeU32(payload.raw, gyvl - 4) : 0;
@@ -215,6 +235,7 @@ LiveryPayload parseInflatedLiveryPayloadImpl(const QByteArray &raw) {
         }
     }
     resolveLiveryRecords(payload);
+    resolveHorizonRecordDialect(payload);
 
     return payload;
 }

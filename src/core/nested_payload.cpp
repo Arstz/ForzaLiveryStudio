@@ -66,11 +66,11 @@ QByteArray packShapeRelative(const detail::VinylShapePlacement &shape, double of
     return out;
 }
 
-QByteArray packTranslationTransform(double x, double y, const QByteArray &marker) {
+QByteArray packGroupTransform(double x, double y, double scale, const QByteArray &marker) {
     QByteArray out = marker;
     appendLeFloat(out, static_cast<float>(x));
     appendLeFloat(out, static_cast<float>(y));
-    appendLeFloat(out, 1.0f);
+    appendLeFloat(out, static_cast<float>(scale));
     appendLeFloat(out, 0.0f);
     return out;
 }
@@ -245,23 +245,25 @@ bool containsContourFigure(const scene::Layer &node) {
     });
 }
 
-void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries);
+void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries,
+                     GroupRecordGeneration generation);
 
-QVector<GroupEntry> directChildren(const GroupEntry &entry) {
+QVector<GroupEntry> directChildren(const GroupEntry &entry, GroupRecordGeneration generation) {
     if (entry.kind == GroupEntry::Group) {
         if (entry.group == nullptr) {
             throw std::runtime_error("missing group in nested export");
         }
         QVector<GroupEntry> entries;
         for (const auto &child : entry.group->children) {
-            appendGameEntry(*child, entries);
+            appendGameEntry(*child, entries, generation);
         }
         return entries;
     }
     throw std::runtime_error("layer entries cannot have children");
 }
 
-void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries) {
+void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries,
+                     GroupRecordGeneration generation) {
     if (node.kind() == scene::LayerKind::Shape) {
         entries.push_back({GroupEntry::Layer, nullptr, static_cast<const scene::Shape *>(&node)});
         return;
@@ -271,9 +273,10 @@ void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries) {
     }
     const GroupEntry entry{GroupEntry::Group, static_cast<const scene::Group *>(&node), nullptr};
 
-    if (containsContourFigure(node)) {
-        const QVector<GroupEntry> children = directChildren(entry);
-        if (children.size() < 2) {
+    if (generation == GroupRecordGeneration::Current || containsContourFigure(node)) {
+        const QVector<GroupEntry> children = directChildren(entry, generation);
+        if ((children.size() == 1 && (children.front().shape == nullptr || children.front().shape->visible))
+            || (children.size() < 2 && containsContourFigure(node))) {
             entries += children;
             return;
         }
@@ -281,13 +284,13 @@ void appendGameEntry(const scene::Layer &node, QVector<GroupEntry> &entries) {
     entries.push_back(entry);
 }
 
-int terminalDepth(const GroupEntry &entry) {
-    const QVector<GroupEntry> children = directChildren(entry);
+int terminalDepth(const GroupEntry &entry, GroupRecordGeneration generation) {
+    const QVector<GroupEntry> children = directChildren(entry, generation);
     if (children.isEmpty()
         || children.back().kind != GroupEntry::Group) {
         return 1;
     }
-    return 1 + terminalDepth(children.back());
+    return 1 + terminalDepth(children.back(), generation);
 }
 
 QByteArray maybeFlipMaskFlag(QByteArray marker, bool previousShapeMask) {
@@ -299,8 +302,8 @@ QByteArray maybeFlipMaskFlag(QByteArray marker, bool previousShapeMask) {
 
 QByteArray packNestedGroup(const ExportContext &ctx, const GroupEntry &entry,
                            QPointF parentOffset, const QByteArray &transformMarker,
-                           bool parentMask, bool &previousShapeMask) {
-    const QVector<GroupEntry> children = directChildren(entry);
+                           bool parentMask, bool &previousShapeMask, double scale = 1.0) {
+    const QVector<GroupEntry> children = directChildren(entry, ctx.generation);
     if (children.isEmpty()
         || (ctx.generation == GroupRecordGeneration::Current && children.size() < 2)) {
         throw std::runtime_error(
@@ -311,11 +314,11 @@ QByteArray packNestedGroup(const ExportContext &ctx, const GroupEntry &entry,
     const bool isMaskGroup = entryAllMasked(entry);
     const bool childMask = parentMask || isMaskGroup;
     const bool currentGeneration = ctx.generation == GroupRecordGeneration::Current;
-    const QPointF origin = entryOrigin(ctx, entry);
+    const QPointF origin = scale == 1.0 ? entryOrigin(ctx, entry) : parentOffset;
     const QByteArray nativeMarker = ctx.embeddedLivery ? QByteArray() : transformMarker;
     const QByteArray header = packGroupHeader(children.size(), childBitmap(children, "group", ctx.generation),
                                              isMaskGroup ? 0x60 : 0x20, "group");
-    QByteArray out = packTranslationTransform(origin.x() - parentOffset.x(), origin.y() - parentOffset.y(), nativeMarker);
+    QByteArray out = packGroupTransform(origin.x() - parentOffset.x(), origin.y() - parentOffset.y(), scale, nativeMarker);
     if (ctx.generation == GroupRecordGeneration::First && !isMaskGroup && children.size() > 1) {
         out.append('\0');
         out.append(header.mid(1));
@@ -334,7 +337,7 @@ QByteArray packNestedGroup(const ExportContext &ctx, const GroupEntry &entry,
             previousShapeMask = false;
             out.append(packNestedGroup(ctx, child, origin, marker, childMask, previousShapeMask));
             previousWasGroup = true;
-            previousGroupDepth = terminalDepth(child);
+            previousGroupDepth = terminalDepth(child, ctx.generation);
         } else {
             if (child.shape == nullptr) {
                 continue;
@@ -357,7 +360,7 @@ QByteArray packNestedGroup(const ExportContext &ctx, const GroupEntry &entry,
     return out;
 }
 
-QVector<GroupEntry> rootItems(const Project &project) {
+QVector<GroupEntry> rootItems(const Project &project, GroupRecordGeneration generation) {
     QVector<GroupEntry> items;
     if (!project.root) {
         return items;
@@ -366,15 +369,15 @@ QVector<GroupEntry> rootItems(const Project &project) {
         if (!child->visible) {
             continue;
         }
-        appendGameEntry(*child, items);
+        appendGameEntry(*child, items, generation);
     }
     return items;
 }
 
-QByteArray rootCloseBytes(const QVector<GroupEntry> &items) {
+QByteArray rootCloseBytes(const QVector<GroupEntry> &items, GroupRecordGeneration generation) {
     int terminal = 0;
     if (!items.isEmpty() && items.back().kind == GroupEntry::Group) {
-        terminal = terminalDepth(items.back());
+        terminal = terminalDepth(items.back(), generation);
     }
     QByteArray out;
     out.append('\x00');
@@ -382,13 +385,9 @@ QByteArray rootCloseBytes(const QVector<GroupEntry> &items) {
     return out;
 }
 
-} // namespace
-
-QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &spriteSize,
-                             GroupRecordGeneration generation, bool centerArtwork,
-                             bool embeddedLivery) {
-    ExportContext ctx{project, spriteSize, generation, embeddedLivery};
-    QVector<GroupEntry> items = rootItems(project);
+QByteArray buildGroupPayload(const ExportContext &ctx, bool centerArtwork, double rootGroupScale) {
+    const GroupRecordGeneration generation = ctx.generation;
+    QVector<GroupEntry> items = rootItems(ctx.project, generation);
     items.erase(std::remove_if(items.begin(), items.end(), [](const GroupEntry &entry) {
                     return entry.kind == GroupEntry::Layer && (entry.shape == nullptr || !entry.shape->visible);
                 }),
@@ -403,13 +402,15 @@ QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &sprite
     }
     const QPointF center = centerArtwork ? shapesOrigin(ctx, allLeaves) : QPointF();
 
-    const QByteArray prefix = detail::standaloneVinylPrefix(
-        project.sourceDecPrefix, static_cast<quint8>(generation));
-
     const QByteArray rootBitmap = childBitmap(items, "root", generation);
-    QByteArray payload = prefix;
-    payload.append(detail::writeVinylChildHeader(items.size(), rootBitmap,
-        generation == GroupRecordGeneration::First ? 0x00 : 0x20, true));
+    QByteArray payload;
+    if (ctx.embeddedLivery) {
+        payload = detail::writeVinylChildHeader(items.size(), rootBitmap);
+    } else {
+        payload = detail::standaloneVinylPrefix(ctx.project.sourceDecPrefix, static_cast<quint8>(generation));
+        payload.append(detail::writeVinylChildHeader(items.size(), rootBitmap,
+            generation == GroupRecordGeneration::First ? 0x00 : 0x20, true));
+    }
 
     bool previousWasGroup = false;
     int previousGroupDepth = 0;
@@ -421,9 +422,9 @@ QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &sprite
                                                      previousGroupDepth, !previousSiblingId.isEmpty());
             marker = maybeFlipMaskFlag(marker, previousShapeMask);
             previousShapeMask = false;
-            payload.append(packNestedGroup(ctx, item, center, marker, false, previousShapeMask));
+            payload.append(packNestedGroup(ctx, item, center, marker, false, previousShapeMask, rootGroupScale));
             previousWasGroup = true;
-            previousGroupDepth = terminalDepth(item);
+            previousGroupDepth = terminalDepth(item, generation);
         } else {
             if (item.shape == nullptr) {
                 continue;
@@ -442,11 +443,23 @@ QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &sprite
         previousSiblingId = item.id();
     }
     if (generation == GroupRecordGeneration::Current) {
-        payload.append(maybeFlipMaskFlag(rootCloseBytes(items), previousShapeMask));
+        payload.append(maybeFlipMaskFlag(rootCloseBytes(items, generation), previousShapeMask));
     } else if (generation == GroupRecordGeneration::Second) {
-        payload.append(rootCloseBytes(items).mid(1));
+        payload.append(rootCloseBytes(items, generation).mid(1));
     }
+
     return payload;
+}
+
+} // namespace
+
+QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &spriteSize,
+                             GroupRecordGeneration generation, bool centerArtwork) {
+    return buildGroupPayload({project, spriteSize, generation}, centerArtwork, 1.0);
+}
+
+QByteArray buildLegacyLiverySection(const Project &section, double scale) {
+    return buildGroupPayload({section, {}, GroupRecordGeneration::First, true}, false, scale);
 }
 
 } // namespace fls

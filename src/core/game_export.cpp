@@ -9,6 +9,7 @@
 #include "positional_paint.h"
 #include "raster_decals.h"
 #include "shape_registry.h"
+#include "vinyl_framing.h"
 #include "xbox360_vinyl.h"
 
 #include <QDir>
@@ -192,8 +193,6 @@ QByteArray nativeHeader(const Project &project, ExportGameVersion game,
                 detail::appendLeU32(metadata.trailing, metadata.carId);
             }
             metadata.trailing.append(QByteArray(16, '\0'));
-        } else if (game == ExportGameVersion::Horizon5 && !project.isLivery) {
-            metadata.sectionPrefix[0] = '\x01';
         } else {
             metadata.trailing = QByteArray(project.isLivery ? 14 : 2, '\0');
             if (!project.isLivery) {
@@ -434,20 +433,26 @@ Project nativeArtworkProject(const Project &project, const ExportProfile &profil
 
 int bakeNativeArtwork(scene::Group &group, const Matrix3 &adjustment) {
     int count = 0;
-    auto &children = group.children;
-    for (auto child = children.begin(); child != children.end();) {
-        if ((*child)->kind() == scene::LayerKind::Group) {
-            const int childCount = bakeNativeArtwork(static_cast<scene::Group &>(**child), adjustment);
+    for (int index = static_cast<int>(group.children.size()) - 1; index >= 0; --index) {
+        auto &child = *group.children[index];
+        if (child.kind() == scene::LayerKind::Group) {
+            auto &childGroup = static_cast<scene::Group &>(child);
+            const int childCount = bakeNativeArtwork(childGroup, adjustment);
             if (childCount == 0) {
-                child = children.erase(child);
+                group.takeAt(index);
                 continue;
             }
             count += childCount;
-        } else if ((*child)->kind() == scene::LayerKind::Shape) {
-            (*child)->transform = decomposeTransform2D(detail::multiply(adjustment, (*child)->worldMatrix()));
+            if (childGroup.children.size() == 1 && !childGroup.isLiverySection
+                && (childGroup.flags & kMaskFlag) == 0) {
+                collapseSingleArtworkChild(group, index, childGroup);
+            }
+        } else if (child.kind() == scene::LayerKind::Shape) {
+            child.transform = decomposeTransform2D(detail::multiply(adjustment, child.worldMatrix()));
             ++count;
+        } else {
+            group.takeAt(index);
         }
-        ++child;
     }
     group.transform = {};
 
@@ -473,8 +478,6 @@ double nativeArtworkScale(const scene::Layer &layer, const Matrix3 &adjustment) 
 
 QByteArray earlyArtwork(const Project &project, const ExportProfile &profile,
                         std::array<int, 11> &counts) {
-    constexpr int kStandaloneRootCountOffset = 30;
-    constexpr int kSectionRootHeaderSize = 7;
     QByteArray artwork("gyvl", 4);
     artwork.append(QByteArray(8, '\0'));
     detail::appendLeFloat(artwork, 1.0f);
@@ -491,36 +494,21 @@ QByteArray earlyArtwork(const Project &project, const ExportProfile &profile,
         const Matrix3 scaleInverse = affine(1.0 / scale, 0, 0, 0, 1.0 / scale, 0);
         counts[slot] = bakeNativeArtwork(*section.root, detail::multiply(scaleInverse, canvasInverse));
         if (counts[slot] == 0) {
-            artwork.append(QByteArray(8, '\0'));
-            detail::appendLeFloat(artwork, 1.0f);
-            detail::appendLeFloat(artwork, static_cast<float>(kFH6LiverySlots[std::max(0, slot - 1)].rotationDeg));
-            artwork.append(QByteArray(7, '\0'));
-            continue;
+            artwork.append(detail::writeVinylChildHeader(0, {}));
+        } else {
+            if (scale == 1.0) {
+                section.root = std::unique_ptr<scene::Group>(
+                    static_cast<scene::Group *>(section.root->takeAt(0).release()));
+            }
+            artwork.append(buildLegacyLiverySection(section, scale));
         }
-        if (scale == 1.0) {
-            section.root = std::unique_ptr<scene::Group>(
-                static_cast<scene::Group *>(section.root->takeAt(0).release()));
-        }
-        section.sourceDecPrefix.clear();
-        const QByteArray group = buildNestedPayload(section, {}, GroupRecordGeneration::First, false, true);
-        artwork.append(group.mid(kStandaloneRootCountOffset, kSectionRootHeaderSize));
-        if (scale > 1.0) {
-            artwork.append('\x01');
-            detail::appendLeFloat(artwork, 0.0f);
-            detail::appendLeFloat(artwork, 0.0f);
-            detail::appendLeFloat(artwork, static_cast<float>(scale));
-            detail::appendLeFloat(artwork, 0.0f);
-        }
-        artwork.append(group.mid(kStandaloneRootCountOffset + kSectionRootHeaderSize));
         if (slot + 1 < profile.sectionCount) {
-            artwork.append(QByteArray(8, '\0'));
-            detail::appendLeFloat(artwork, 1.0f);
-            detail::appendLeFloat(artwork, static_cast<float>(kFH6LiverySlots[slot].rotationDeg));
-            artwork.append('\0');
+            detail::VinylBoundary boundary;
+            if (counts[slot] != 0) {
+                boundary.orientation = static_cast<float>(kFH6LiverySlots[slot].rotationDeg);
+            }
+            artwork.append(detail::writeVinylBoundary(boundary));
         }
-    }
-    if (counts[profile.sectionCount - 1] == 0) {
-        artwork.chop(17);
     }
 
     return artwork;

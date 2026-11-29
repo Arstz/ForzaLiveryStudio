@@ -23,7 +23,8 @@ bool validPaintBlock(const QByteArray &block) {
     if (block.size() != kBlockOverhead + recordCount * kRecordSize
         || std::find(kRecordCounts.begin(), kRecordCounts.end(), recordCount) == kRecordCounts.end()
         || static_cast<quint8>(block.front()) > 1
-        || !block.endsWith(QByteArray("\0\x01", 2))) {
+        || block[block.size() - 2] != '\0'
+        || static_cast<quint8>(block.back()) > 1) {
         return false;
     }
     for (int slot = 0; slot < recordCount; ++slot) {

@@ -1,6 +1,7 @@
 #include "binary_io.h"
 #include "livery_codec.h"
 #include "vinyl_decoder.h"
+#include "vinyl_flattener.h"
 #include "vinyl_framing.h"
 
 #include <QtCore>
@@ -106,6 +107,54 @@ void rootBitmap() {
     require(rejected, "group type bit was discarded from capped root bitmap");
 }
 
+QByteArray horizonLivery(quint32 version, bool legacy, int declaredShapes) {
+    QByteArray record = shape();
+    if (legacy) {
+        record[0] = '\x01';
+        record.prepend('\x01');
+    }
+    QByteArray artwork = QByteArray::fromHex("6779766c00000000000000000000803f0000000000");
+    artwork.append(fls::detail::writeVinylChildHeader(2, QByteArray(1, '\0')));
+    artwork.append(record.repeated(2));
+    if (!legacy) {
+        artwork.append('\0');
+    }
+    for (int slot = 1; slot < fls::kBodyLiverySectionCount; ++slot) {
+        artwork.append(fls::detail::writeVinylBoundary({}));
+        artwork.append(fls::detail::writeVinylChildHeader(0, {}));
+    }
+
+    QByteArray raw("vlrc", 4);
+    fls::detail::appendLeU32(raw, 1);
+    raw.append(QByteArray(17, '\0'));
+    raw.append("yrvl", 4);
+    fls::detail::appendLeU32(raw, version);
+    raw.append(QByteArray(13, '\0'));
+    fls::detail::appendLeU32(raw, static_cast<quint32>(artwork.size()));
+    raw.append(artwork);
+    raw.append("yrvl", 4);
+    fls::detail::appendLeU32(raw, declaredShapes);
+    raw.append(QByteArray(6 * sizeof(quint32), '\0'));
+    raw.append("yrvl", 4);
+
+    return raw;
+}
+
+void horizonLiveryFraming() {
+    for (const quint32 version : {16, 17}) {
+        for (const bool legacy : {false, true}) {
+            const auto payload = fls::parseInflatedLiveryPayload(horizonLivery(version, legacy, 2));
+            require(payload.legacyRecords == legacy, "FH4 record dialect selection");
+            const auto sections = fls::decodeLiverySections(payload);
+            require(fls::validateTree(sections.front().subtree).isEmpty()
+                    && fls::flattenGroup(sections.front().subtree).size() == 2,
+                    "FH4 artwork decoded");
+        }
+        const auto mismatched = fls::parseInflatedLiveryPayload(horizonLivery(version, true, 3));
+        require(!mismatched.legacyRecords, "FH4 dialect fallback accepted mismatched counters");
+    }
+}
+
 void verifyGroup(const fls::detail::VinylPhysicalGroup &group) {
     require(group.children.count == group.groups.size() + group.shapes.size(), "direct child count mismatch");
     for (const auto &nested : group.groups) {
@@ -173,6 +222,7 @@ int main(int argc, char **argv) {
         attributes();
         boundaryAndOccupancy();
         rootBitmap();
+        horizonLiveryFraming();
         if (app.arguments().size() > 1) fixtures(app.arguments().mid(1));
     } catch (const std::exception &error) {
         qCritical() << error.what();

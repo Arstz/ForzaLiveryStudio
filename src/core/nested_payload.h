@@ -19,6 +19,7 @@ enum class GroupRecordGeneration : quint8 {
 
 QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &spriteSize = {},
                              GroupRecordGeneration generation = GroupRecordGeneration::Current,
-                             bool centerArtwork = true, bool embeddedLivery = false);
+                             bool centerArtwork = true);
+QByteArray buildLegacyLiverySection(const Project &section, double scale);
 
 } // namespace fls

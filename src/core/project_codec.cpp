@@ -947,7 +947,7 @@ QByteArray buildGroupHeader(const Project &project, const QString &outputName,
         metadata = *project.headerMetadata;
     }
     if (!metadata) {
-        return sourceHeaderFallback;
+        metadata = defaultDraftHeader(outputName, {});
     }
 
     metadata->name = outputName;

@@ -216,8 +216,9 @@ void checkProfileDetection(const QString &root) {
 }
 
 void copyTree(const QString &source, const QString &destination) {
-    const QDir origin(source);
-    QDirIterator iterator(source, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    const QDir origin(QDir(source).absolutePath());
+    QDirIterator iterator(origin.absolutePath(), QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot,
+                          QDirIterator::Subdirectories);
     while (iterator.hasNext()) {
         const QString path = iterator.next();
         writeFile(QDir(destination).filePath(origin.relativeFilePath(path)), readFile(path));
@@ -326,8 +327,9 @@ void testAppend(const QString &profile, const QString &staging, Game game, bool 
             && thumbnailSizes.size() == (livery ? 2 : 1)
             && (!livery || thumbnailSizes.contains(target.smallLiveryThumbnailSize)), "registered WGS thumbnail sizes");
     const auto metadata = fls::parseHeader(header);
-    if (game == Game::Horizon3 || game == Game::Horizon4 || game == Game::Horizon5) {
-        checkHorizonHeader(metadata, added.containerName, game, livery);
+    const Game encodingGame = target.encodingGame();
+    if (encodingGame == Game::Horizon3 || encodingGame == Game::Horizon4 || encodingGame == Game::Horizon5) {
+        checkHorizonHeader(metadata, added.containerName, encodingGame, livery);
     } else {
         require(header == blobs.value("header"), "append header bytes");
     }
@@ -345,30 +347,48 @@ void testAppend(const QString &profile, const QString &staging, Game game, bool 
     } else {
         const auto group = fls::importCGroupNestedData(payload, header, "append");
         require(group.root && group.root->children.size() == 3, "appended group import");
-        if (game == Game::Horizon5 || game == Game::Motorsport2023) {
+        if (encodingGame == Game::Horizon5) {
             require(metadata.sectionPrefix == QByteArray(1, '\x01') + QByteArray(27, '\0')
                     && metadata.trailing.isEmpty(), "authored FH5 group header layout");
+            const auto folderHeader = fls::parseHeader(blobs.value("header"));
+            require(folderHeader.sectionPrefix == QByteArray(28, '\0')
+                    && folderHeader.trailing == QByteArray::fromHex("00000300000000000000000000000000000000000000"),
+                    "FH5 PGS group header layout");
         }
     }
     mustReject([&] { fls::exportWgsAsset(target, project, thumbnail, {}, {}); }, "stale append target");
 }
 
-void testAppendSample(const QString &sample, const QString &root, fls::ExportGameVersion game) {
-    QString original;
-    for (const QString &name : QDir(sample).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (name.endsWith("7900C3C7", Qt::CaseInsensitive)) {
-            original = QDir(sample).absoluteFilePath(name);
-            break;
-        }
-    }
-    require(!original.isEmpty(), "FH5 service profile sample");
+void testAppendSample(const QString &original, const QString &root, Game game) {
     const auto before = snapshotFiles(original);
     const QString copied = QDir(root).filePath(QDir(original).dirName());
     copyTree(original, copied);
     testAppend(copied, QDir(root).filePath("sample-livery-staging"), game, true);
     testAppend(copied, QDir(root).filePath("sample-group-staging"), game, false);
     require(snapshotFiles(original) == before, "original import sample changed");
-    qInfo() << "WGS livery and group append verified against" << sample;
+    qInfo() << fls::exportGameCode(game) << "WGS livery and group append verified against" << original;
+}
+
+void testAppendSamples(const QStringList &arguments, const QDir &temporary) {
+    if (arguments.size() == 3 && (arguments[1] == "--sample" || arguments[1] == "--import-sample")) {
+        const QDir root(arguments[2]);
+        const Game game = arguments[1] == "--sample" ? Game::Horizon5 : Game::Motorsport2023;
+        for (const QString &name : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (name.endsWith(QLatin1String(kFh5ServiceId), Qt::CaseInsensitive)) {
+                testAppendSample(root.absoluteFilePath(name), temporary.filePath("native-append"), game);
+                return;
+            }
+        }
+        require(false, "FH5 service profile sample");
+    }
+    for (int index = 1; index < arguments.size(); index += 2) {
+        require(index + 1 < arguments.size(), "expected a game code and WGS profile path");
+        const auto fixture = std::ranges::find_if(kProfiles, [&](const ProfileFixture &candidate) {
+            return fls::exportGameCode(candidate.game) == arguments[index];
+        });
+        require(fixture != std::end(kProfiles), "unknown WGS destination " + arguments[index]);
+        testAppendSample(arguments[index + 1], temporary.filePath(QStringLiteral("native-%1").arg(index)), fixture->game);
+    }
 }
 
 } // namespace
@@ -399,13 +419,7 @@ int main(int argc, char *argv[]) {
                 testAppend(profile, appendRoot.filePath("staged-paint-only"), fixture.game, true, true);
             }
         }
-        if (application.arguments().size() == 3 && application.arguments()[1] == "--sample") {
-            testAppendSample(application.arguments()[2], QDir(temporary.path()).filePath("native-append"),
-                             fls::ExportGameVersion::Horizon5);
-        }
-        if (application.arguments().size() == 3 && application.arguments()[1] == "--import-sample") {
-            testAppendSample(application.arguments()[2], temporary.path(), fls::ExportGameVersion::Motorsport2023);
-        }
+        testAppendSamples(application.arguments(), QDir(temporary.path()));
         qInfo() << "WGS writer tests passed";
         return 0;
     } catch (const std::exception &error) {

@@ -314,9 +314,11 @@ void testGroups(const QString &root) {
     group->append(makeShape(1));
     project.root->append(std::move(group));
     project.root->append(makeShape(2));
-    for (const auto game : {fls::ExportGameVersion::Horizon5, fls::ExportGameVersion::Motorsport2023,
-            fls::ExportGameVersion::Horizon2, fls::ExportGameVersion::Horizon3,
-            fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6}) {
+    for (const auto game : {fls::ExportGameVersion::Horizon6, fls::ExportGameVersion::Horizon5,
+            fls::ExportGameVersion::Motorsport2023, fls::ExportGameVersion::Horizon2,
+            fls::ExportGameVersion::Horizon3, fls::ExportGameVersion::Horizon4,
+            fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6,
+            fls::ExportGameVersion::Motorsport7}) {
         const QString folder = QDir(root).filePath(QStringLiteral("group-%1").arg(static_cast<int>(game)));
         fls::exportGameGroup(project, folder, game);
         const auto imported = fls::importCGroupNested(folder);
@@ -331,6 +333,20 @@ void testGroups(const QString &root) {
         require(header.typeValue == expectedCount && header.carId == 0, "group header counts");
         require(fls::exportMaskedLayerCount(project) == 1 && shapeCount(*project.root) == 3, "group source masks preserved");
         require(!QFile::exists(QDir(folder).filePath(QStringLiteral("container.1"))), "no WGS descriptor");
+    }
+
+    const QString legacyFolder = QDir(root).filePath(QStringLiteral("group-%1").arg(
+        static_cast<int>(fls::ExportGameVersion::Horizon3)));
+    const auto legacyGroup = fls::importCGroupNested(legacyFolder);
+    for (const auto game : {fls::ExportGameVersion::Horizon4, fls::ExportGameVersion::Horizon5,
+            fls::ExportGameVersion::Horizon6, fls::ExportGameVersion::Motorsport2023}) {
+        const QString folder = QDir(root).filePath(fls::exportGameCode(game) + "-from-legacy-group");
+        fls::exportGameGroup(legacyGroup, folder, game);
+        const auto imported = fls::importCGroupNested(folder);
+        compareArtwork(legacyGroup, imported, "legacy singleton group placement", true);
+        require(imported.root->children.size() == 2
+            && imported.root->children.front()->kind() == fls::scene::LayerKind::Shape,
+            "current group flattens the legacy wrapper");
     }
 }
 
@@ -608,7 +624,8 @@ void testIncompatibleShapes(const QString &root) {
 void testBoundsAndBlocks(const QString &root) {
     for (const auto game : {fls::ExportGameVersion::Horizon5, fls::ExportGameVersion::Motorsport2023,
             fls::ExportGameVersion::Horizon2, fls::ExportGameVersion::Horizon3,
-            fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6}) {
+            fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6,
+            fls::ExportGameVersion::Motorsport7}) {
         const int sections = 6;
         for (int populated = -1; populated < sections; ++populated) {
             auto sparse = makeLivery(sections);
@@ -621,6 +638,20 @@ void testBoundsAndBlocks(const QString &root) {
             fls::exportGameLivery(sparse, folder, game);
             const auto imported = fls::importCLivery(folder);
             require(shapeCount(*imported.root) == (populated < 0 ? 0 : 1), "sparse section framing");
+            const auto payload = fls::readLiveryPayload(folder);
+            if (payload.legacyRecords) {
+                const auto stream = fls::detail::readVinylRecordStream(payload.body, true);
+                require(stream.complete && stream.records.size() == sections * 2 - 1, "legacy section records");
+                for (int slot = 0; slot < sections; ++slot) {
+                    const auto &record = stream.records[slot * 2];
+                    require(record.group && record.group->shapeCount == (slot == populated ? 1 : 0),
+                            "legacy section child block");
+                    if (slot + 1 < sections) {
+                        require(stream.records[slot * 2 + 1].kind == fls::detail::VinylStreamRecord::Boundary,
+                                "legacy section boundary follows its child block");
+                    }
+                }
+            }
         }
     }
     auto unsupported = makeLivery(11);
@@ -638,13 +669,25 @@ void testBoundsAndBlocks(const QString &root) {
     for (const auto game : {fls::ExportGameVersion::Horizon2, fls::ExportGameVersion::Horizon3,
             fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6,
             fls::ExportGameVersion::Motorsport7}) {
-        auto scaled = makeLivery(6);
-        auto &section = static_cast<fls::scene::Group &>(*scaled.root->children[2]);
-        static_cast<fls::scene::Shape &>(*section.children.front()).scaleX = 150.0;
-        section.append(makeShape(12));
-        const QString scaledFolder = QDir(root).filePath(QStringLiteral("scaled-%1").arg(static_cast<int>(game)));
-        fls::exportGameLivery(scaled, scaledFolder, game);
-        compareArtwork(scaled, fls::importCLivery(scaledFolder), "section scale across siblings");
+        for (const bool siblings : {false, true}) {
+            auto scaled = makeLivery(6);
+            auto &section = static_cast<fls::scene::Group &>(*scaled.root->children[2]);
+            auto &shape = static_cast<fls::scene::Shape &>(*section.children.front());
+            shape.scaleX = 150.0;
+            shape.x = 60000.0;
+            if (siblings) {
+                section.append(makeShape(12));
+            }
+            const QString output = QDir(root).filePath(QStringLiteral("scaled-%1-%2")
+                .arg(static_cast<int>(game)).arg(siblings));
+            fls::exportGameLivery(scaled, output, game);
+            const auto payload = fls::readLiveryPayload(output);
+            const auto stream = fls::detail::readVinylRecordStream(payload.body, true);
+            require(stream.complete && stream.records.size() == 11
+                && stream.records[4].group && stream.records[4].group->shapeCount == (siblings ? 2 : 1),
+                "scaled section physical framing");
+            compareArtwork(scaled, fls::importCLivery(output), "section scale across siblings");
+        }
     }
     auto large = makeLivery(6);
     auto &top = static_cast<fls::scene::Group &>(*large.root->children[2]);
@@ -690,6 +733,42 @@ void testBoundsAndBlocks(const QString &root) {
     const auto reencoded = fls::parseInflatedLiveryPayload(
         fls::encodeGameLiveryPayload(imported, fls::ExportGameVersion::Motorsport2023));
     require(reencoded.sectionCounts.size() == 6, "canonical Motorsport section layout");
+}
+
+void testDiscardedLegacyLiveryGroups(const QString &root) {
+    auto source = makeLivery(6);
+    auto &section = static_cast<fls::scene::Group &>(*source.root->children[2]);
+    auto outer = std::make_unique<fls::scene::Group>();
+    auto inner = std::make_unique<fls::scene::Group>();
+    outer->x = 30.0;
+    inner->y = 20.0;
+    auto unsupportedShape = makeShape(6);
+    unsupportedShape->setVectorShape(1001);
+    auto unsupportedLogo = makeShape(7);
+    unsupportedLogo->setRasterShape(32767, 256, 256, "FH6");
+    auto mask = makeShape(8);
+    mask->mask = true;
+    inner->append(makeShape(9));
+    inner->append(std::move(unsupportedShape));
+    outer->append(std::move(unsupportedLogo));
+    outer->append(std::move(inner));
+    outer->append(std::move(mask));
+    section.append(std::move(outer));
+    for (const auto game : {fls::ExportGameVersion::Horizon3, fls::ExportGameVersion::Motorsport7}) {
+        const fls::ExportLayerChoices choices{false, false, false};
+        const QString folder = QDir(root).filePath(fls::exportGameCode(game) + "-discarded-groups");
+        fls::exportGameLivery(source, folder, game, choices);
+        const auto payload = fls::readLiveryPayload(folder);
+        const auto stream = fls::detail::readVinylRecordStream(payload.body, true);
+        require(stream.complete && stream.records.size() == 11 && payload.sectionCounts[2] == 2,
+                "discarded group section framing");
+        const auto &top = stream.records[4].group;
+        require(top && top->children.count == 2 && top->shapes.size() == 2 && top->groups.isEmpty(),
+                "discarded children collapse nested group wrappers");
+        auto expected = source;
+        fls::prepareExportLayers(expected, game, choices);
+        compareArtwork(expected, fls::importCLivery(folder), "discarded legacy group placement");
+    }
 }
 
 int skippedShapes(const fls::VinylGroup &group) {
@@ -801,7 +880,7 @@ void testSamples(const QString &sampleRoot, const QString &outputRoot) {
         require(shapeCount(*project.root) == shapeCount(*imported.root), QStringLiteral("FH5 sample geometry count: %1").arg(folder.fileName()));
         compareArtwork(project, imported, folder.fileName());
         if (project.isLivery) {
-            require(paintBlock(raw) == paintBlock(imported.liverySource), "FH5 native paint preservation");
+            require(paintBlock(raw) == paintBlock(imported.liverySource), folder.fileName() + " FH5 native paint preservation");
             testEditedLivery(project, output + QStringLiteral("-edited"), fls::ExportGameVersion::Horizon5);
         }
         ++exportCount;
@@ -1363,6 +1442,7 @@ int main(int argc, char *argv[]) {
         testXbox360Assets(temporary.path());
         qInfo() << "Testing discarded masks";
         testDiscardedMasks(temporary.path());
+        testDiscardedLegacyLiveryGroups(temporary.path());
         qInfo() << "Testing destination shape compatibility";
         testIncompatibleShapes(temporary.path());
         testExportWarningChoices();
