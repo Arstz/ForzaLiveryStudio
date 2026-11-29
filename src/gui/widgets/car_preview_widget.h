@@ -131,7 +131,10 @@ private:
     void setLoadedCarGame(const QString &game);
     void initializePreviewMenus();
     void layoutOverlayControls();
-    void resetPartSelections();
+    void resetPartSelections(const fls::LiveryCarParts *parts = nullptr, bool restoreWheels = false);
+    void syncWheelPartSelections();
+    void restoreProjectPartSelections();
+    void saveProjectPartSelections();
     void initializePartControls();
     void initializePartDepthTest();
     void rebuildPartControls();

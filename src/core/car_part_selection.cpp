@@ -119,4 +119,21 @@ QHash<int, int> carPartSelectionsForOption(const CarModel &model,
     return selections;
 }
 
+CarPartSelections restoreCarPartSelections(const CarModel &model, const QHash<int, int> &partOptions) {
+    CarPartSelections selections;
+    selections.individual = stockCarPartSelections(model);
+    for (int partType : kSelectableCarPartTypes) {
+        if (partType == car_part_types::CarBody || !partOptions.contains(partType)) continue;
+        const int id = partOptions.value(partType);
+        const auto options = individualCarPartOptions(model, partType);
+        if (std::any_of(options.cbegin(), options.cend(), [id](const auto *option) { return option->id == id; })) {
+            selections.individual.insert(partType, id);
+        }
+    }
+    selections.active = carPartSelectionsForOption(model, selections.individual, selections.individual,
+        car_part_types::CarBody, partOptions.value(car_part_types::CarBody, -1));
+
+    return selections;
+}
+
 } // namespace fls

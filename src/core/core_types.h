@@ -3,6 +3,7 @@
 #include "header_codec.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QString>
 #include <QVector>
 
@@ -51,6 +52,32 @@ struct LiveryPaintState {
     bool operator==(const LiveryPaintState &) const = default;
 };
 
+struct LiveryWheelAxle {
+    int rimId = -1;
+    float rimDiameterInches = 0.0f;
+    float tireWidthMillimetres = 0.0f;
+
+    bool operator==(const LiveryWheelAxle &) const = default;
+};
+
+struct LiveryWheelParts {
+    LiveryWheelAxle front;
+    LiveryWheelAxle rear;
+    int tireId = -1;
+
+    bool operator==(const LiveryWheelParts &) const = default;
+};
+
+struct LiveryCarParts {
+    QString game;
+    QString modelCode;
+    QHash<int, int> partOptions;
+    std::optional<LiveryWheelParts> wheels;
+
+    bool matchesModel(const QString &game, const QString &modelCode) const;
+    bool operator==(const LiveryCarParts &) const = default;
+};
+
 struct Project {
     Project();
     ~Project();
@@ -72,6 +99,7 @@ struct Project {
     int carId = 0;
     QByteArray liverySource;
     LiveryPaintState liveryPaint;
+    std::optional<LiveryCarParts> liveryCarParts;
 };
 
 struct LayerData {

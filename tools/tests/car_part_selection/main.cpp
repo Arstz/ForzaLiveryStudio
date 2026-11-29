@@ -1,4 +1,5 @@
 #include "car_part_selection.h"
+#include "project_codec.h"
 
 #include <cstdio>
 #include <stdexcept>
@@ -73,6 +74,30 @@ void testBodyKitCompatibility() {
         && otherKit.value(RearWing) == 5000, "switching kits lost compatible parts or kept old kit details");
     const auto restored = fls::carPartSelectionsForOption(model, otherKit, individual, CarBody, 1000);
     require(restored == individual, "stock body did not restore individual configuration");
+    fls::Project livery;
+    livery.isLivery = true;
+    livery.liveryCarParts = fls::LiveryCarParts{
+        QStringLiteral("FH6"), QStringLiteral("Sample_Car"), individual,
+        fls::LiveryWheelParts{{101, 18.0f, 245.0f}, {102, 19.0f, 265.0f}, 201},
+    };
+    livery.liveryCarParts->partOptions[CarBody] = 1200;
+    const auto reopened = fls::decodeProjectDocument(fls::encodeProjectDocument(livery));
+    require(reopened.liveryCarParts == livery.liveryCarParts, "livery lost its saved car parts");
+    require(reopened.liveryCarParts->matchesModel(QStringLiteral("fh6"), QStringLiteral("sample_car"))
+        && !reopened.liveryCarParts->matchesModel(QStringLiteral("FH5"), QStringLiteral("Sample_Car")),
+        "saved options were not scoped to the game and model");
+    const auto reopenedParts = fls::restoreCarPartSelections(model, reopened.liveryCarParts->partOptions);
+    require(reopenedParts.active == otherKit && reopenedParts.individual == individual,
+        "reopening a kit lost its installed or individual parts");
+    auto unavailable = reopened.liveryCarParts->partOptions;
+    unavailable[CarBody] = 9999;
+    unavailable[Hood] = 9999;
+    auto expectedFallback = individual;
+    expectedFallback[Hood] = stock.value(Hood);
+    require(fls::restoreCarPartSelections(model, unavailable).active == expectedFallback,
+        "unavailable part options did not fall back to stock");
+    require(!fls::decodeProjectDocument(fls::encodeProjectDocument(fls::Project{})).liveryCarParts,
+        "a project without part metadata received a configuration");
     for (int partType : {FrontBumper, RearBumper, SideSkirts}) {
         const auto changed = fls::carPartSelectionsForOption(model, otherKit, individual, partType, stock.value(partType));
         auto withoutKit = individual;

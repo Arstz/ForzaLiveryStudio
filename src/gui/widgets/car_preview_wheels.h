@@ -1,6 +1,7 @@
 #pragma once
 
 #include "car_scene.h"
+#include "core_types.h"
 
 #include <QHash>
 #include <QJsonObject>
@@ -55,6 +56,7 @@ struct WheelPreviewState {
     std::vector<fls::CarWheelMount> mounts;
     std::vector<fls::CarMesh> stockRims;
     std::shared_ptr<WheelTemplateCache> templates = std::make_shared<WheelTemplateCache>();
+    int stockTireId = 0;
     int tireId = 0;
     bool independentRimStyles = false;
     bool loadCarTextures = false;
@@ -77,6 +79,9 @@ void installWheelPartOptions(fls::CarModel &model, const WheelPreviewState &stat
 QVector<WheelSizeOption> wheelSizeOptions(const WheelPreviewState &state, bool front, bool diameter,
     int bodyOptionId);
 bool normalizeWheelPreviewSizing(WheelPreviewState &state, int bodyOptionId);
+fls::LiveryWheelParts wheelPartSelections(const WheelPreviewState &state);
+bool restoreWheelGeometry(fls::CarModel &model, WheelPreviewState &state,
+    const fls::LiveryWheelParts *parts, int bodyOptionId, bool initialLoad);
 fls::CarModel buildWheelPreviewGeometry(const WheelPreviewState &state, bool front, int rimId, int tireId,
     QString *error = nullptr);
 WheelOptionPreview buildWheelOptionPreview(const WheelPreviewState &state, int partType, int optionId);

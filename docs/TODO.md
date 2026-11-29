@@ -12,7 +12,6 @@ Small changes:
 Medium changes:
     -Rework bucket to be object aware
     -Contour and mesh caching to improve transform performance
-    -Add parts persistance in project
 
 Big changes:
     -Vulcan migration(?)

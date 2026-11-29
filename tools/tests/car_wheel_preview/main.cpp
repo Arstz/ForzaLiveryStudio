@@ -254,6 +254,25 @@ void testCar(const QString &archive) {
     require(std::none_of(model.partOptions.cbegin(), model.partOptions.cend(), [](const auto &option) {
         return option.partType == kRearRimSelector;
     }), "legacy car exposes a separate rear-rim selector");
+    const int bodyId = state->bodyIds.isEmpty() ? -1 : state->bodyIds.front();
+    const fls::LiveryWheelParts saved{
+        {state->rims[1].id, wheelSizeOptions(*state, true, true, bodyId).back().value, widths.back().value},
+        {state->rims[2].id, wheelSizeOptions(*state, false, true, bodyId).back().value,
+            wheelSizeOptions(*state, false, false, bodyId).back().value},
+        state->tires[1].id,
+    };
+    require(restoreWheelGeometry(model, *state, &saved, bodyId, true)
+        && wheelPartSelections(*state) == saved, "saved axle and tire choices were not restored");
+    for (const auto &mesh : model.meshes) {
+        if (isWheelSelector(mesh.carPartType)) {
+            const int expected = mesh.carPartType == kTireSelector ? saved.tireId
+                : isFrontWheelSelector(mesh.carPartType) ? saved.front.rimId : saved.rear.rimId;
+            require(mesh.partOptionIds == std::vector<int>{expected}, "restored mesh used the wrong option");
+        }
+    }
+    require(restoreWheelGeometry(model, *state, nullptr, bodyId, false)
+        && state->axles[0].rimId == kStockRimStyle && state->axles[1].rimId == kStockRimStyle
+        && state->tireId == state->stockTireId, "removing saved wheel parts did not restore stock");
     std::printf("%s: %lld rim styles, %lld tire compounds; axle geometry passed\n", qPrintable(model.mediaName),
         static_cast<long long>(state->rims.size()), static_cast<long long>(state->tires.size()));
 }

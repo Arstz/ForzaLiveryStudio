@@ -37,7 +37,9 @@ constexpr int kSectionBarLabelSlots[fls::kLiverySideCount] = {
 void MainWindow::setProject(fls::Project project, ProjectPreviewMode previewMode) {
     clearScratchCopy();
     if (carPreview_ != nullptr) {
-        if (!project.isLivery || previewMode == ProjectPreviewMode::Clear) {
+        const bool discardModel = !project.isLivery || previewMode == ProjectPreviewMode::Clear
+            || (previewMode == ProjectPreviewMode::Automatic && loadBehaviorSettings().discardModelOnLiveryOpen);
+        if (discardModel) {
             carPreview_->clearModel();
         } else {
             carPreview_->cancelCarLoad();
@@ -140,7 +142,8 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
     const CarRegistry &registry = sharedCarRegistry();
     const QString modelName = registry.displayName(carId);
     const QString modelCode = registry.modelCode(carId);
-    const QString preferredGame = project.liveryPaint.game;
+    const QString savedPartsGame = project.liveryCarParts ? project.liveryCarParts->game : QString();
+    const QString preferredGame = savedPartsGame.isEmpty() ? project.liveryPaint.game : savedPartsGame;
 
     if (modelCode.isEmpty()) {
         return;
@@ -177,7 +180,10 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
             QStringLiteral("No car model matching \"%1\" found in the configured game folders").arg(modelCode), 4000);
         return;
     }
-    const auto source = chooseCarModelSource(this, modelName, sources);
+    const auto savedSource = std::find_if(sources.cbegin(), sources.cend(), [&savedPartsGame](const auto &source) {
+        return source.game == savedPartsGame;
+    });
+    const auto source = savedSource != sources.cend() ? *savedSource : chooseCarModelSource(this, modelName, sources);
     if (!source.path.isEmpty()) {
         loadCarModel(source.path, true, source.game);
     }
@@ -587,6 +593,7 @@ void MainWindow::setTargetCarDialog() {
     }
     metadata.carId = static_cast<quint32>(carId);
     state_->project_.carId = carId;
+    state_->project_.liveryCarParts.reset();
     state_->project_.sourceHeader.clear();
     state_->project_.headerMetadata = std::move(metadata);
     state_->setModified(true);

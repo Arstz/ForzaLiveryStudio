@@ -164,6 +164,73 @@ LiveryPaintState liveryPaintStateFromJson(const QJsonValue &value) {
     return state;
 }
 
+QJsonObject liveryWheelAxleToJson(const LiveryWheelAxle &axle) {
+    return {
+        {QStringLiteral("rim_id"), axle.rimId},
+        {QStringLiteral("rim_diameter_inches"), axle.rimDiameterInches},
+        {QStringLiteral("tire_width_mm"), axle.tireWidthMillimetres},
+    };
+}
+
+LiveryWheelAxle liveryWheelAxleFromJson(const QJsonObject &object) {
+    const auto dimension = [](const QJsonValue &value) {
+        const double number = value.toDouble();
+
+        return number > 0.0 && number <= std::numeric_limits<float>::max() ? static_cast<float>(number) : 0.0f;
+    };
+
+    return {
+        object.value(QStringLiteral("rim_id")).toInt(-1),
+        dimension(object.value(QStringLiteral("rim_diameter_inches"))),
+        dimension(object.value(QStringLiteral("tire_width_mm"))),
+    };
+}
+
+QJsonObject liveryCarPartsToJson(const LiveryCarParts &parts) {
+    QJsonObject options;
+    for (auto it = parts.partOptions.cbegin(); it != parts.partOptions.cend(); ++it) {
+        options.insert(QString::number(it.key()), it.value());
+    }
+    QJsonObject object{
+        {QStringLiteral("game"), parts.game},
+        {QStringLiteral("model"), parts.modelCode},
+        {QStringLiteral("options"), options},
+    };
+    if (parts.wheels) {
+        object.insert(QStringLiteral("wheels"), QJsonObject{
+            {QStringLiteral("front"), liveryWheelAxleToJson(parts.wheels->front)},
+            {QStringLiteral("rear"), liveryWheelAxleToJson(parts.wheels->rear)},
+            {QStringLiteral("tire_id"), parts.wheels->tireId},
+        });
+    }
+
+    return object;
+}
+
+std::optional<LiveryCarParts> liveryCarPartsFromJson(const QJsonObject &object) {
+    LiveryCarParts parts;
+    parts.modelCode = object.value(QStringLiteral("model")).toString().trimmed();
+    if (parts.modelCode.isEmpty()) return std::nullopt;
+    parts.game = object.value(QStringLiteral("game")).toString().trimmed().toUpper();
+    const QJsonObject options = object.value(QStringLiteral("options")).toObject();
+    for (auto it = options.begin(); it != options.end(); ++it) {
+        bool validType = false;
+        const int partType = it.key().toInt(&validType);
+        const int id = it.value().toInt(-1);
+        if (validType && partType >= 0 && id >= 0) parts.partOptions.insert(partType, id);
+    }
+    if (const auto wheels = object.value(QStringLiteral("wheels")); wheels.isObject()) {
+        const auto settings = wheels.toObject();
+        parts.wheels = LiveryWheelParts{
+            liveryWheelAxleFromJson(settings.value(QStringLiteral("front")).toObject()),
+            liveryWheelAxleFromJson(settings.value(QStringLiteral("rear")).toObject()),
+            settings.value(QStringLiteral("tire_id")).toInt(-1),
+        };
+    }
+
+    return parts;
+}
+
 bool looksGzipped(const QByteArray &bytes) {
     return bytes.size() >= 2 && static_cast<quint8>(bytes[0]) == 0x1f
         && static_cast<quint8>(bytes[1]) == 0x8b;
@@ -778,6 +845,9 @@ Project projectFromJson(const QJsonObject &object) {
         }
     };
     scan(*project.root);
+    if (project.isLivery) {
+        project.liveryCarParts = liveryCarPartsFromJson(object.value(QStringLiteral("livery_car_parts")).toObject());
+    }
     if (object.value(QStringLiteral("version")).toInt(0) <= kSectionIsolationProjectVersion) {
         restoreSectionIsolationVisibility(project);
     }
@@ -817,6 +887,9 @@ QJsonObject projectToJson(const Project &project) {
     }
     if (!project.liveryPaint.materials.isEmpty()) {
         object.insert(QStringLiteral("livery_paint"), liveryPaintStateToJson(project.liveryPaint));
+    }
+    if (project.isLivery && project.liveryCarParts) {
+        object.insert(QStringLiteral("livery_car_parts"), liveryCarPartsToJson(*project.liveryCarParts));
     }
     if (project.headerMetadata) {
         const bool motorsport2 = detail::isMotorsport2Livery(project.liverySource);

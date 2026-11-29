@@ -32,6 +32,7 @@ enum class ProjectEditRefresh {
     Previews,
     Structure,
     Paint,
+    Parts,
 };
 
 struct ProjectTransformEdit {
@@ -244,6 +245,7 @@ Q_SIGNALS:
     void transformLiveChanged(const QVector<QString> &targetIds);
     void canvasRepaintRequested();
     void projectPaintChanged();
+    void projectPartsChanged();
     void projectStructureChanged();
     void selectionChanged();
     void clipboardChanged();

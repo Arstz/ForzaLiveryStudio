@@ -98,9 +98,9 @@ Authored visibility is independent of active-section isolation. Interactive
 transforms and snapping operate on cached scene geometry.
 
 The `.3so` format stores gzip-compressed scene-tree JSON, including guides,
-figures, meshes, swatches, retained header data, and livery paint state. Autosave
-updates saved projects; per-instance recovery documents also preserve unsaved
-work.
+figures, meshes, swatches, retained header data, livery paint, and the target
+model's preview parts. Autosave updates saved projects; per-instance recovery
+documents also preserve unsaved work.
 
 ### Import and export
 
@@ -161,9 +161,11 @@ profile reports resource resolution and livery mask coverage.
 The scene renderer rasterizes livery sections into paint regions. The car shader
 maps model UVs through the livery mask atlas into those regions, with planar
 projection providing fallback coverage. Part selection drives preview geometry,
-paint bindings, and the canvas unwrap. Paint finishes and manufacturer colors
-come from the paint catalogs; paint edits participate in project persistence,
-undo, and livery export. The preview approximates the game renderer.
+paint bindings, and the canvas unwrap. A livery stores part choices and wheel
+sizing against the game and model that define them. Paint finishes and
+manufacturer colors come from the paint catalogs; paint edits participate in
+project persistence, undo, and livery export. The preview approximates the game
+renderer.
 
 ### Source map
 

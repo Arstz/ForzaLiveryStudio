@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace gui {
@@ -341,6 +342,21 @@ bool selectWheelPreviewStyle(WheelPreviewState &state, int partType, int optionI
     return true;
 }
 
+namespace {
+
+fls::CarModel buildSelectedWheelGeometry(const WheelPreviewState &state, QString *error = nullptr) {
+    auto front = buildWheelPreviewGeometry(state, true, state.axles[0].rimId, state.tireId, error);
+    if (front.meshes.empty()) return {};
+    auto rear = buildWheelPreviewGeometry(state, false, state.axles[1].rimId, state.tireId, error);
+    if (rear.meshes.empty()) return {};
+    front.meshes.insert(front.meshes.end(), std::make_move_iterator(rear.meshes.begin()),
+        std::make_move_iterator(rear.meshes.end()));
+
+    return front;
+}
+
+} // namespace
+
 std::shared_ptr<WheelPreviewState> prepareWheelPreview(
     const fls::CarModel &model, const QString &sourcePath, const QString &game, const fls::WheelSizing &sizing,
     const QString &gameFolder) {
@@ -433,6 +449,7 @@ std::shared_ptr<WheelPreviewState> prepareWheelPreview(
         if ((first.id == state->tireId) != (second.id == state->tireId)) return first.id == state->tireId;
         return first.name.localeAwareCompare(second.name) < 0;
     });
+    state->stockTireId = state->tireId;
 
     return state;
 }
@@ -449,7 +466,7 @@ void installWheelPartOptions(fls::CarModel &model, const WheelPreviewState &stat
             option.partType = partType;
             option.id = options[index].id;
             option.level = static_cast<int>(index);
-            option.stock = option.id == (isRimSelector(partType) ? kStockRimStyle : state.tireId);
+            option.stock = option.id == (isRimSelector(partType) ? kStockRimStyle : state.stockTireId);
             option.parentIsStock = true;
             option.modelPaths.push_back(options[index].archive.isEmpty() ? QStringLiteral("stock") : options[index].archive);
             model.partOptions.push_back(std::move(option));
@@ -540,6 +557,52 @@ bool normalizeWheelPreviewSizing(WheelPreviewState &state, int bodyOptionId) {
     return changed;
 }
 
+fls::LiveryWheelParts wheelPartSelections(const WheelPreviewState &state) {
+    return {
+        {state.axles[0].rimId, state.sizing.front.rimDiameterInches, state.sizing.front.tireWidthMillimetres},
+        {state.axles[1].rimId, state.sizing.rear.rimDiameterInches, state.sizing.rear.tireWidthMillimetres},
+        state.tireId,
+    };
+}
+
+bool restoreWheelGeometry(fls::CarModel &model, WheelPreviewState &state,
+    const fls::LiveryWheelParts *parts, int bodyOptionId, bool initialLoad) {
+    const auto previous = wheelPartSelections(state);
+    const auto previousAxles = state.axles;
+    const auto previousSizing = state.sizing;
+    bool geometryChanged = false;
+    const auto restore = [&](const fls::LiveryWheelParts *saved) {
+        state.axles = {};
+        state.tireId = state.stockTireId;
+        state.sizing = state.stockSizing;
+        if (saved != nullptr) {
+            selectWheelPreviewStyle(state, kFrontRimSelector, saved->front.rimId);
+            if (state.independentRimStyles) selectWheelPreviewStyle(state, kRearRimSelector, saved->rear.rimId);
+            selectWheelPreviewStyle(state, kTireSelector, saved->tireId);
+            if (saved->front.rimDiameterInches > 0.0f) state.sizing.front.rimDiameterInches = saved->front.rimDiameterInches;
+            if (saved->rear.rimDiameterInches > 0.0f) state.sizing.rear.rimDiameterInches = saved->rear.rimDiameterInches;
+            if (saved->front.tireWidthMillimetres > 0.0f) state.sizing.front.tireWidthMillimetres = saved->front.tireWidthMillimetres;
+            if (saved->rear.tireWidthMillimetres > 0.0f) state.sizing.rear.tireWidthMillimetres = saved->rear.tireWidthMillimetres;
+            normalizeWheelPreviewSizing(state, bodyOptionId);
+        }
+        if (!initialLoad && wheelPartSelections(state) == previous) return true;
+        const auto geometry = buildSelectedWheelGeometry(state);
+        if (geometry.meshes.empty()) return false;
+        replaceWheelPreviewGeometry(model, geometry);
+        geometryChanged = true;
+
+        return true;
+    };
+
+    if (!restore(parts) && (parts == nullptr || !restore(nullptr))) {
+        state.axles = previousAxles;
+        state.tireId = previous.tireId;
+        state.sizing = previousSizing;
+    }
+
+    return geometryChanged;
+}
+
 fls::CarModel buildWheelPreviewGeometry(const WheelPreviewState &state, bool front, int rimId, int tireId, QString *error) {
     const auto *tireOption = styleOption(state.tires, tireId);
 
@@ -612,23 +675,20 @@ void CarPreviewWidget::selectWheelOption(int partType, int optionId) {
         wheelPreview_->tireId = previousTire;
         return;
     }
+    saveProjectPartSelections();
     rebuildColorsPanel();
 }
 
 bool CarPreviewWidget::applyWheelGeometry(bool sizingChanged) {
     QString error;
-    auto front = buildWheelPreviewGeometry(*wheelPreview_, true, wheelPreview_->axles[0].rimId,
-        wheelPreview_->tireId, &error);
-    auto rear = buildWheelPreviewGeometry(*wheelPreview_, false, wheelPreview_->axles[1].rimId,
-        wheelPreview_->tireId, &error);
+    const auto geometry = buildSelectedWheelGeometry(*wheelPreview_, &error);
 
-    if (front.meshes.empty() || rear.meshes.empty()) {
+    if (geometry.meshes.empty()) {
         qWarning().noquote() << error;
         QMessageBox::warning(this, QStringLiteral("Wheels"), QStringLiteral("The selected wheel model could not be loaded."));
         return false;
     }
-    front.meshes.insert(front.meshes.end(), rear.meshes.begin(), rear.meshes.end());
-    replaceWheelPreviewGeometry(model_, front);
+    replaceWheelPreviewGeometry(model_, geometry);
     wheelPreviewBakeState_.reset();
     invalidatePartPreview(fls::car_part_types::CarBody);
     invalidatePartPreview(kTireSelector);
@@ -636,12 +696,7 @@ bool CarPreviewWidget::applyWheelGeometry(bool sizingChanged) {
         invalidatePartPreview(kFrontRimSelector);
         invalidatePartPreview(kRearRimSelector);
     }
-    for (int type : kWheelSelectors) {
-        const auto &axle = wheelPreview_->axles[isFrontWheelSelector(type) ? 0 : 1];
-        const int id = isRimSelector(type) ? axle.rimId : wheelPreview_->tireId;
-        selectedPartOptions_.insert(type, id);
-        individualPartOptions_.insert(type, id);
-    }
+    syncWheelPartSelections();
     carRenderer_.setPartSelections(selectedPartOptions_);
     modelUploadPending_ = true;
     syncPartControls();
@@ -734,6 +789,7 @@ void CarPreviewWidget::selectWheelSize(bool front, bool diameter, int optionId, 
         return;
     }
     (diameter ? axle.diameterId : axle.widthId) = optionId;
+    saveProjectPartSelections();
 }
 
 } // namespace gui

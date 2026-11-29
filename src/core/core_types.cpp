@@ -69,6 +69,11 @@ void LiveryPaintState::setDefaultCarColorBgra(std::array<quint8, 4> color) {
     }
 }
 
+bool LiveryCarParts::matchesModel(const QString &game, const QString &modelCode) const {
+    return !modelCode.isEmpty() && this->modelCode.compare(modelCode, Qt::CaseInsensitive) == 0
+        && this->game.compare(game, Qt::CaseInsensitive) == 0;
+}
+
 Project::Project()
     : root(std::make_unique<scene::Group>()) {
     root->id = QStringLiteral("__root__");
@@ -93,7 +98,8 @@ Project::Project(const Project &other)
     , isLivery(other.isLivery)
     , carId(other.carId)
     , liverySource(other.liverySource)
-    , liveryPaint(other.liveryPaint) {
+    , liveryPaint(other.liveryPaint)
+    , liveryCarParts(other.liveryCarParts) {
     if (root && root->id.isEmpty()) {
         root->id = QStringLiteral("__root__");
     }
@@ -121,6 +127,7 @@ Project &Project::operator=(const Project &other) {
     carId = other.carId;
     liverySource = other.liverySource;
     liveryPaint = other.liveryPaint;
+    liveryCarParts = other.liveryCarParts;
     return *this;
 }
 

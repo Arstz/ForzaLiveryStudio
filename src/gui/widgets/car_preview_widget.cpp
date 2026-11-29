@@ -3,6 +3,7 @@
 #include "car_scene.h"
 #include "car_part_selection.h"
 #include "car_preview_wheels.h"
+#include "car_registry.h"
 #include "editor_state.h"
 #include "game_paths.h"
 #include "gui_assets.h"
@@ -1300,6 +1301,30 @@ void loadManufacturerLiveries(fls::ManufacturerColorPalette &palette, fls::CarMo
     }
 }
 
+QString previewModelCode(const fls::CarModel &model, const QString &path) {
+    if (!model.mediaName.isEmpty()) return model.mediaName;
+
+    return QFileInfo(fls::gameAssetFileName(QFileInfo(path))).completeBaseName();
+}
+
+bool matchesTargetCar(int carId, const fls::CarModel &model, const QString &path, const QString &game) {
+    const QString target = sharedCarRegistry().modelCode(carId, game);
+    if (target.isEmpty()) return false;
+    const QFileInfo source(path);
+    const QFileInfo assetName(fls::gameAssetFileName(source));
+    const QString directoryName = fls::gameAssetFileName(QFileInfo(source.absolutePath()));
+
+    return model.mediaName.compare(target, Qt::CaseInsensitive) == 0
+        || assetName.completeBaseName().compare(target, Qt::CaseInsensitive) == 0
+        || directoryName.compare(target, Qt::CaseInsensitive) == 0;
+}
+
+const fls::LiveryCarParts *partsForModel(const std::optional<fls::LiveryCarParts> &parts, int carId,
+    const fls::CarModel &model, const QString &path, const QString &game) {
+    return parts && parts->matchesModel(game, previewModelCode(model, path))
+        && matchesTargetCar(carId, model, path, game) ? &*parts : nullptr;
+}
+
 struct PreparedCar {
     fls::CarModel model;
     std::optional<fls::PaintFinishLibrary> paintFinishes;
@@ -1309,12 +1334,14 @@ struct PreparedCar {
     std::vector<CarUnwrapOverlaySet> carUnwrapOverlaySets;
     std::shared_ptr<QTemporaryDir> extractedCarDir;
     QString loadedCarPath;
+    QString game;
     QString liveryMasksDir;
 };
 
 std::shared_ptr<PreparedCar> prepareCar(
     const QString &path, bool loadCarTextures, QString *error, QJsonObject *timings = nullptr,
-    const std::function<bool()> &cancelled = {}, const QString &game = {}, const QString &gameFolder = {}) {
+    const std::function<bool()> &cancelled = {}, const QString &game = {}, const QString &gameFolder = {},
+    const std::optional<fls::LiveryCarParts> &projectParts = {}, int carId = 0) {
     static QMutex loadMutex;
     QElapsedTimer timer;
     qint64 previousTime = 0;
@@ -1373,14 +1400,11 @@ std::shared_ptr<PreparedCar> prepareCar(
     auto wheelPreview = prepareWheelPreview(model, path, modelGame, wheelSizing, gameFolder);
     if (wheelPreview) {
         wheelPreview->loadCarTextures = loadCarTextures;
-        auto front = buildWheelPreviewGeometry(*wheelPreview, true, wheelPreview->axles[0].rimId,
-            wheelPreview->tireId);
-        auto rear = buildWheelPreviewGeometry(*wheelPreview, false, wheelPreview->axles[1].rimId,
-            wheelPreview->tireId);
-        if (!front.meshes.empty() && !rear.meshes.empty()) {
-            front.meshes.insert(front.meshes.end(), rear.meshes.cbegin(), rear.meshes.cend());
-            replaceWheelPreviewGeometry(model, front);
-        }
+        const auto *parts = partsForModel(projectParts, carId, model, path, modelGame);
+        const auto *wheels = parts && parts->wheels ? &*parts->wheels : nullptr;
+        const int body = wheels ? fls::restoreCarPartSelections(model, parts->partOptions)
+            .active.value(fls::car_part_types::CarBody, -1) : -1;
+        restoreWheelGeometry(model, *wheelPreview, wheels, body, true);
         installWheelPartOptions(model, *wheelPreview);
     }
     checkpoint(QStringLiteral("materials_ms"));
@@ -1397,6 +1421,7 @@ std::shared_ptr<PreparedCar> prepareCar(
     checkpoint(QStringLiteral("manufacturer_ms"));
     prepared->extractedCarDir = std::move(extracted);
     prepared->loadedCarPath = path;
+    prepared->game = modelGame;
     lock.unlock();
     if (cancelled && cancelled()) {
         return {};
@@ -1569,6 +1594,8 @@ CarPreviewWidget::~CarPreviewWidget() {
 
 void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callback, const QString &game) {
     const auto source = carGameSource(path, game);
+    const auto projectParts = project_ && project_->isLivery ? project_->liveryCarParts : std::nullopt;
+    const int carId = project_ && project_->isLivery ? project_->carId : 0;
     const bool loadCarTextures = loadCarTextures_;
     const bool replacePaintFinishes = source.folder != paintFinishes_.folder()
         || (!source.folder.isEmpty() && (source.game != paintFinishes_.game() || !paintFinishes_.loaded()));
@@ -1601,14 +1628,14 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
     updateModelStatus();
     QPointer<CarPreviewWidget> guard(this);
     QThreadPool::globalInstance()->start(
-        [guard, path, key, source, loadCarTextures, replacePaintFinishes,
+        [guard, path, key, source, projectParts, carId, loadCarTextures, replacePaintFinishes,
          generation, cancellation, started = carLoadTimer_]() mutable {
             QString error;
             QJsonObject timings;
             const auto cancelled = [cancellation]() { return cancellation->load(std::memory_order_relaxed); };
             timings.insert(QStringLiteral("worker_start_ms"), started.nsecsElapsed() / 1000000.0);
             std::shared_ptr<PreparedCar> prepared =
-                prepareCar(path, loadCarTextures, &error, &timings, cancelled, source.game, source.folder);
+                prepareCar(path, loadCarTextures, &error, &timings, cancelled, source.game, source.folder, projectParts, carId);
             if (prepared && replacePaintFinishes && !cancelled()) {
                 const qint64 finishStart = started.nsecsElapsed();
                 prepared->paintFinishes.emplace();
@@ -1621,7 +1648,7 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
             }
             QMetaObject::invokeMethod(
                 guard,
-                [guard, key, source, prepared = std::move(prepared), error = std::move(error),
+                [guard, key, projectParts, carId, prepared = std::move(prepared), error = std::move(error),
                  generation, timings = std::move(timings)]() mutable {
                     if (!guard || guard->carLoadGeneration_ != generation) {
                         return;
@@ -1634,9 +1661,9 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
                     guard->carLoadTimings_.insert(QStringLiteral("path"), prepared ? prepared->loadedCarPath : QString());
                     std::vector<CarLoadCallback> callbacks = std::move(guard->carLoadCallbacks_);
                     guard->pendingCarKey_.clear();
-                     guard->modelLoadPending_ = false;
-                     if (!prepared) {
-                         guard->updateModelStatus();
+                    guard->modelLoadPending_ = false;
+                    if (!prepared) {
+                        guard->updateModelStatus();
                         for (const CarLoadCallback &callback : callbacks) {
                             callback(false, error);
                         }
@@ -1653,14 +1680,21 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
                     guard->manufacturerColors_ = std::move(prepared->manufacturerColors);
                     guard->extractedCarDir_ = std::move(prepared->extractedCarDir);
                     guard->loadedCarPath_ = std::move(prepared->loadedCarPath);
-                    guard->setLoadedCarGame(source.game);
+                    guard->setLoadedCarGame(prepared->game);
                     guard->loadedCarKey_ = key;
                     guard->liveryMasks_ = std::move(prepared->liveryMasks);
                     guard->carUnwrapOverlaySets_ = std::move(
                         prepared->carUnwrapOverlaySets);
                     guard->liveryMasksDir_ = std::move(prepared->liveryMasksDir);
                     guard->selectedLodIndex_ = 0;
-                    guard->resetPartSelections();
+                    const auto *project = guard->project_;
+                    const auto *parts = project && project->isLivery
+                        ? partsForModel(project->liveryCarParts, project->carId, guard->model_,
+                            guard->loadedCarPath_, guard->loadedCarGame_)
+                        : nullptr;
+                    const bool partsChanged = project && project->isLivery
+                        && (project->carId != carId || project->liveryCarParts != projectParts);
+                    guard->resetPartSelections(parts, partsChanged);
                     guard->switchCarUnwrapOverlay();
                     guard->paintControls_.clear();
                     guard->updateCarColorControl();
@@ -1950,6 +1984,7 @@ void CarPreviewWidget::setProject(fls::Project *project) {
     paintControls_.clear();
     invalidatePartPreviews();
     invalidateCachedLivery();
+    restoreProjectPartSelections();
     updateCarColorControl();
     update();
 }
@@ -1971,6 +2006,7 @@ void CarPreviewWidget::setEditorState(EditorState *state) {
             invalidatePartPreviews();
             update();
         });
+        connect(state_, &EditorState::projectPartsChanged, this, &CarPreviewWidget::restoreProjectPartSelections);
         connect(state_, &EditorState::projectStructureChanged, this, [this]() {
             updateCarColorControl();
             markLiveryDirty();
@@ -2727,18 +2763,70 @@ int CarPreviewWidget::previewViewportWidth() const {
     return std::max(1, width() - sidePanel_->width());
 }
 
-void CarPreviewWidget::resetPartSelections() {
-    selectedPartOptions_ = fls::stockCarPartSelections(model_);
-    if (wheelPreview_) {
-        for (int partType : kWheelSelectors) {
-            const auto &axle = wheelPreview_->axles[isFrontWheelSelector(partType) ? 0 : 1];
-            selectedPartOptions_.insert(partType, isRimSelector(partType) ? axle.rimId : wheelPreview_->tireId);
+void CarPreviewWidget::resetPartSelections(const fls::LiveryCarParts *parts, bool restoreWheels) {
+    auto selections = fls::restoreCarPartSelections(model_, parts ? parts->partOptions : QHash<int, int>{});
+    individualPartOptions_ = std::move(selections.individual);
+    selectedPartOptions_ = std::move(selections.active);
+    if (wheelPreview_ && restoreWheels) {
+        const auto *wheels = parts && parts->wheels ? &*parts->wheels : nullptr;
+        const int body = selectedPartOptions_.value(fls::car_part_types::CarBody, -1);
+        if (restoreWheelGeometry(model_, *wheelPreview_, wheels, body, false)) {
+            wheelPreviewBakeState_.reset();
+            modelUploadPending_ = true;
         }
     }
-    individualPartOptions_ = selectedPartOptions_;
+    syncWheelPartSelections();
     carRenderer_.setPartSelections(selectedPartOptions_);
     rebuildPartControls();
     rebuildWheelSizingControls();
+}
+
+void CarPreviewWidget::syncWheelPartSelections() {
+    if (!wheelPreview_) return;
+    for (int partType : kWheelSelectors) {
+        const auto &axle = wheelPreview_->axles[isFrontWheelSelector(partType) ? 0 : 1];
+        const int id = isRimSelector(partType) ? axle.rimId : wheelPreview_->tireId;
+        selectedPartOptions_.insert(partType, id);
+        individualPartOptions_.insert(partType, id);
+    }
+}
+
+void CarPreviewWidget::restoreProjectPartSelections() {
+    if (!hasModel() || !project_ || !project_->isLivery
+        || !matchesTargetCar(project_->carId, model_, loadedCarPath_, loadedCarGame_)) {
+        return;
+    }
+    const auto *parts = partsForModel(project_->liveryCarParts, project_->carId, model_, loadedCarPath_, loadedCarGame_);
+    resetPartSelections(parts, true);
+    invalidatePartPreviews();
+    switchCarUnwrapOverlay();
+    rebuildColorsPanel();
+    Q_EMIT unwrapOverlayChanged();
+    update();
+}
+
+void CarPreviewWidget::saveProjectPartSelections() {
+    if (!state_ || !project_ || state_->project() != project_ || !project_->isLivery
+        || !matchesTargetCar(project_->carId, model_, loadedCarPath_, loadedCarGame_)) {
+        return;
+    }
+    fls::LiveryCarParts parts;
+    parts.game = loadedCarGame_;
+    parts.modelCode = previewModelCode(model_, loadedCarPath_);
+    for (int partType : fls::kSelectableCarPartTypes) {
+        const int id = (partType == fls::car_part_types::CarBody ? selectedPartOptions_ : individualPartOptions_)
+            .value(partType, -1);
+        if (id >= 0) parts.partOptions.insert(partType, id);
+    }
+    if (wheelPreview_) {
+        parts.wheels = wheelPartSelections(*wheelPreview_);
+    } else if (project_->liveryCarParts && project_->liveryCarParts->matchesModel(parts.game, parts.modelCode)) {
+        parts.wheels = project_->liveryCarParts->wheels;
+    }
+    if (project_->liveryCarParts == parts) return;
+    state_->beginProjectEdit();
+    project_->liveryCarParts = std::move(parts);
+    state_->commitProjectEdit();
 }
 
 void CarPreviewWidget::switchCarUnwrapOverlay() {

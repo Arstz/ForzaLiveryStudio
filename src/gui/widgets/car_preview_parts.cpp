@@ -683,10 +683,14 @@ void CarPreviewWidget::selectPartOption(int partType, int optionId) {
     if (partType != fls::car_part_types::CarBody || (*selected)->stock) {
         individualPartOptions_.insert(partType, optionId);
     }
-    if (wheelPreview_ && normalizeWheelPreviewSizing(*wheelPreview_,
-        selectedPartOptions_.value(fls::car_part_types::CarBody, -1))) {
-        applyWheelGeometry(true);
+    if (wheelPreview_) {
+        const auto previousSizing = wheelPreview_->sizing;
+        const int body = selectedPartOptions_.value(fls::car_part_types::CarBody, -1);
+        if (normalizeWheelPreviewSizing(*wheelPreview_, body) && !applyWheelGeometry(true)) {
+            wheelPreview_->sizing = previousSizing;
+        }
     }
+    saveProjectPartSelections();
     invalidatePartPreview(fls::car_part_types::CarBody);
     carRenderer_.setPartSelections(selectedPartOptions_);
     switchCarUnwrapOverlay();

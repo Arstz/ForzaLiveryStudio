@@ -311,8 +311,11 @@ void EditorState::redo() {
 }
 
 void EditorState::applySnapshot(const ProjectEditSnapshot &snapshot) {
+    const bool partsChanged = project_.liveryCarParts != snapshot.project.liveryCarParts;
+
     project_ = snapshot.project;
     invalidateProjectIndexCache();
+    if (partsChanged) Q_EMIT projectPartsChanged();
 }
 
 ProjectEditSnapshot EditorState::captureSnapshot() const {
@@ -330,6 +333,7 @@ bool EditorState::snapshotsEqual(const ProjectEditSnapshot &a, const ProjectEdit
         || a.project.horizontalGuidelines != b.project.horizontalGuidelines
         || a.project.verticalGuidelines != b.project.verticalGuidelines
         || a.project.liveryPaint != b.project.liveryPaint
+        || a.project.liveryCarParts != b.project.liveryCarParts
         || static_cast<bool>(a.project.root) != static_cast<bool>(b.project.root)) {
         return false;
     }
@@ -349,6 +353,9 @@ ProjectEditRefresh EditorState::classifySnapshotRefresh(const ProjectEditSnapsho
     }
     if (previewChange(*a.project.root, *b.project.root)) {
         return ProjectEditRefresh::Previews;
+    }
+    if (a.project.liveryCarParts != b.project.liveryCarParts) {
+        return ProjectEditRefresh::Parts;
     }
     return ProjectEditRefresh::GeometryOnly;
 }
@@ -408,6 +415,8 @@ void EditorState::refreshAfterHistoryCommand(ProjectEditRefresh refresh) {
         return;
     case ProjectEditRefresh::Paint:
         noteProjectPaintChanged();
+        return;
+    case ProjectEditRefresh::Parts:
         return;
     }
 }
