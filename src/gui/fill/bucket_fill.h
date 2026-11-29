@@ -4,11 +4,13 @@
 #include <QtGui>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace gui {
 
 inline const QColor kTransparentBucketColor(255, 0, 255);
+inline const QColor kBucketPreviewColor(64, 164, 255, 112);
 
 struct BucketFillResult {
     QSize imageSize;
@@ -31,9 +33,11 @@ struct BucketFillResult {
 
 BucketFillResult floodGuideRegion(const QImage &image,
                                   const QPoint &seed,
-                                  int tolerance);
+                                  int tolerance,
+                                  const std::function<bool()> &cancelled = {});
 
 QImage bucketMaskPreview(const BucketFillResult &fill,
-                         const QColor &color = QColor(64, 164, 255, 112));
+                         const QColor &color = kBucketPreviewColor,
+                         const std::function<bool()> &cancelled = {});
 
 } // namespace gui

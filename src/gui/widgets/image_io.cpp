@@ -1,4 +1,5 @@
 #include "image_io.h"
+#include "visual_container.h"
 
 #include <QtCore>
 #include <QtGui>
@@ -269,6 +270,19 @@ QImage decodeGuideImage(const QByteArray &bytes, const QString &format, QString 
         *error = QStringLiteral("Could not decode embedded %1 guide image").arg(format);
     }
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+QImage decodeGuideImage(const fls::scene::RasterContainer &source, bool imageTopDown) {
+    QImage image;
+    if (!source.pixels.isEmpty() && source.width > 0 && source.height > 0) {
+        image = QImage(reinterpret_cast<const uchar *>(source.pixels.constData()),
+                       source.width, source.height, source.width * 4,
+                       QImage::Format_ARGB32_Premultiplied).copy();
+    } else {
+        image = decodeGuideImage(source.encoded, source.format);
+    }
+
+    return imageTopDown || image.isNull() ? image : image.mirrored(false, true);
 }
 
 QImage readThumbnailImage(const QString &path, QString *error) {

@@ -940,7 +940,7 @@ bool BucketTool::handlePress(QMouseEvent *event) {
     if (event->button() != Qt::LeftButton) {
         return false;
     }
-    canvas_.commitBucketPreview(event->position(), event->modifiers());
+    canvas_.updateBucketPreview(event->position(), event->modifiers().testFlag(Qt::ShiftModifier), true);
     event->accept();
     return true;
 }

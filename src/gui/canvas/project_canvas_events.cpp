@@ -709,7 +709,7 @@ void ProjectCanvas::leaveEvent(QEvent *event) {
     hoverLayerId_.clear();
     hoverBody_ = {};
     clearCursorHint();
-    if (tool_ == QStringLiteral("bucket")) {
+    if (tool_ == QStringLiteral("bucket") && !bucketCommitPending() && bucket_.warning.isNull()) {
         clearBucketPreview();
     }
     unsetCursor();

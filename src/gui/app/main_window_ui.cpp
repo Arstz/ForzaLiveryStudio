@@ -156,6 +156,9 @@ void MainWindow::setupCanvas() {
             if (phase != KeyEventPhase::Press) {
                 return false;
             }
+            if (canvas_->cancelBucketSelection()) {
+                return true;
+            }
             if (generatedFillCancel_ != nullptr && generatedFillTool_ == QStringLiteral("mesh")) {
                 stopMeshFill();
 
@@ -165,7 +168,10 @@ void MainWindow::setupCanvas() {
             cancelRegionFill();
             return true;
         },
-        [this]() { return regionFillCancel_ != nullptr || (generatedFillCancel_ != nullptr && generatedFillTool_ == QStringLiteral("mesh")); }, kOverrideKeyBindingPriority);
+        [this]() {
+            return canvas_->bucketSelectionPending() || regionFillCancel_ != nullptr
+                || (generatedFillCancel_ != nullptr && generatedFillTool_ == QStringLiteral("mesh"));
+        }, kOverrideKeyBindingPriority);
     const QVector<KeyInteraction> canvasInteractions = {
         KeyInteraction::CanvasPan,
         KeyInteraction::CanvasRemovePathPoint,

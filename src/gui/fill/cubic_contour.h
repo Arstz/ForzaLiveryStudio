@@ -21,14 +21,16 @@ struct CubicFitOptions {
     double outlierFraction = 0.0;
     bool preserveRasterNotches = false;
     bool relaxCornerTangents = false;
+    std::function<void()> checkpoint;
 };
 
 // Pixel-square boundaries; foreground uses four-neighbour connectivity.
 QVector<QPolygonF> pixelBoundaryLoops(const std::vector<std::uint8_t> &mask, QSize size,
-                                      QRect bounds);
+                                      QRect bounds, const std::function<void()> &checkpoint = {});
 QVector<PenPoint> fitCubicContour(const QPolygonF &boundary, const CubicFitOptions &options = {});
 QVector<PenPoint> fitCubicPolyline(const QPolygonF &boundary, const CubicFitOptions &options = {});
-QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error = nullptr);
+QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error = nullptr,
+                                const std::function<void()> &checkpoint = {});
 QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize size, QRect bounds,
                                  const CubicFitOptions &options = {}, QString *error = nullptr);
 

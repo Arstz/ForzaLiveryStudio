@@ -1,8 +1,6 @@
 #pragma once
 
-#include "bucket_fill.h"
 #include "compact_fit_catalog.h"
-#include "svg_vector_objects.h"
 #include "car_unwrap_overlay_cache.h"
 #include "canvas_camera.h"
 #include "geometry_snap.h"
@@ -31,6 +29,7 @@
 
 class QPainter;
 class QMouseEvent;
+class QMessageBox;
 class QWheelEvent;
 class QSvgRenderer;
 
@@ -66,6 +65,8 @@ public:
     void setBucketTolerance(int tolerance);
     int bucketTolerance() const;
     void setBucketToleranceChangedCallback(std::function<void(int)> callback);
+    bool bucketSelectionPending() const;
+    bool cancelBucketSelection();
     void setMoveToolAutoSelect(bool enabled);
     bool moveToolAutoSelect() const;
     void setAutomaticSnapping(bool enabled);
@@ -361,20 +362,16 @@ private:
         double scaleHintStartScaleY = 1.0;
     };
 
+    struct BucketRequest;
+    struct BucketWork;
+    struct BucketSelection;
+
     struct BucketState {
-        QString guideId;
-        QString sourceGuideId;
-        QString vectorSourceGuideId;
-        QString vectorFallbackReason;
-        quint64 vectorSourceHash = 0;
-        QPoint seedPixel = QPoint(-1, -1);
-        BucketFillResult fill;
-        SvgVectorDocument vectorDocument;
-        SvgVectorObjectHit vectorHit;
-        QImage sourceImage;
-        QImage previewImage;
-        bool vectorMode = false;
-        bool forcedRasterMode = false;
+        std::shared_ptr<const BucketRequest> pending;
+        std::shared_ptr<BucketWork> work;
+        std::shared_ptr<const BucketSelection> selection;
+        QPointer<QMessageBox> warning;
+        QTimer warningTimer;
         int tolerance = kDefaultBucketTolerance;
     };
 
@@ -577,6 +574,8 @@ private:
     bool isSavedFigurePath(const PathInteraction &path) const;
     bool pathFigureVisible(const PathInteraction &path) const;
     bool pathFigureEditable(const PathInteraction &path) const;
+    enum class PathFigureRefresh { Reload, KeepValidatedPath };
+    bool savePathFigure(bool selectFigure, PathFigureRefresh refresh);
     QPainterPath penPreviewPath(bool closeToStart) const;
     void rebuildContourLeewayCache() const;
     void invalidatePenGeometryCache();
@@ -602,7 +601,7 @@ private:
         Qt::KeyboardModifiers modifiers,
         double *angleDegrees = nullptr) const;
     void normalizePenPointOrder();
-    void normalizePenPointOrder(QVector<PenPoint> &points);
+    static void normalizePenPointOrder(QVector<PenPoint> &points);
     QVector<PenPoint> &penPointsForLoop(int loopIndex);
     const QVector<PenPoint> &penPointsForLoop(int loopIndex) const;
     QVector<PenLoop> currentPenLoops() const;
@@ -622,19 +621,20 @@ private:
     void refreshLiningInteractionHint(const QPointF &screenPoint,
                                       Qt::KeyboardModifiers modifiers);
     void adjustLiningWidth(double delta, const QPointF &screenPoint);
-    bool updateBucketPreview(const QPointF &screenPoint, bool forceRaster = false);
-    bool commitBucketPreview(const QPointF &screenPoint,
-                             Qt::KeyboardModifiers modifiers);
+    void updateBucketPreview(const QPointF &screenPoint, bool shiftHeld, bool commit = false);
     void adjustBucketTolerance(int delta, const QPointF &screenPoint,
-                               bool forceRaster = false);
+                               bool shiftHeld);
+    bool bucketCommitPending() const;
     void clearBucketPreview();
+    void stopBucketWork();
+    void startBucketWork();
+    static BucketSelection selectBucketRegion(const BucketWork &work,
+                                              const BucketSelection *previous);
+    static void convertBucketSelection(const BucketWork &work, BucketSelection &selection);
+    void finishBucketWork(const std::shared_ptr<BucketWork> &work, BucketSelection selection);
+    void warnAboutBucketWork();
+    void applyBucketContour(const BucketRequest &request, BucketSelection selection);
     void drawBucketOverlay(QPainter &painter);
-    bool bucketGuideContext(const QPointF &screenPoint,
-                            const fls::scene::GuideLayer **guide,
-                            QTransform *guideWorld,
-                            QImage *image,
-                            QPoint *imagePoint,
-                            QString *error) const;
     bool bucketGuideGeometryContext(const QPointF &screenPoint,
                                     const fls::scene::GuideLayer **guide,
                                     QTransform *guideWorld,

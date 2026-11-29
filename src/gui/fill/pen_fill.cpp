@@ -260,7 +260,8 @@ bool lineIntersection(const QPointF &a,
     return true;
 }
 
-QVector<QPointF> contourCrossings(const QVector<PenBoundarySegment> &segments, double tolerance) {
+QVector<QPointF> contourCrossings(const QVector<PenBoundarySegment> &segments, double tolerance,
+                                 const std::function<void()> &checkpoint) {
     struct FlatEdge {
         QPointF a;
         QPointF b;
@@ -286,6 +287,7 @@ QVector<QPointF> contourCrossings(const QVector<PenBoundarySegment> &segments, d
     QVector<QPointF> crossings;
     const int lastSegment = segments.size() - 1;
     for (int i = 0; i < edges.size(); ++i) {
+        if (checkpoint) checkpoint();
         for (int j = i + 1; j < edges.size(); ++j) {
             const FlatEdge &a = edges[i];
             const FlatEdge &b = edges[j];
@@ -322,11 +324,13 @@ QVector<QPointF> contourCrossings(const QVector<PenBoundarySegment> &segments, d
 QVector<QPointF> contourPairCrossings(
     const QVector<PenBoundarySegment> &left,
     const QVector<PenBoundarySegment> &right,
-    double tolerance) {
+    double tolerance,
+    const std::function<void()> &checkpoint) {
     QVector<QPointF> crossings;
     for (const PenBoundarySegment &leftSegment : left) {
         const QVector<QPointF> leftPoints = sampleSegment(leftSegment, kCurveSamples);
         for (const PenBoundarySegment &rightSegment : right) {
+            if (checkpoint) checkpoint();
             const QVector<QPointF> rightPoints = sampleSegment(rightSegment, kCurveSamples);
             for (int leftIndex = 0; leftIndex + 1 < leftPoints.size(); ++leftIndex) {
                 for (int rightIndex = 0; rightIndex + 1 < rightPoints.size(); ++rightIndex) {
@@ -1647,7 +1651,8 @@ void insertPenAnchor(QVector<PenPoint> &points, int insertIndex, const QPointF &
                                 right.control - right.start, true});
 }
 
-PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance) {
+PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance,
+                           const std::function<void()> &checkpoint) {
     PenContour result;
     if (points.size() < 3) {
         result.error = QStringLiteral("A Pen path needs at least three points");
@@ -1673,7 +1678,7 @@ PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessToler
         result.error = QStringLiteral("The Pen path has no fillable area");
         return result;
     }
-    result.crossings = contourCrossings(result.segments, std::max(flatnessTolerance, 1e-5));
+    result.crossings = contourCrossings(result.segments, std::max(flatnessTolerance, 1e-5), checkpoint);
     if (!result.crossings.isEmpty()) {
         result.error = QStringLiteral("The Pen path crosses itself");
         return result;
@@ -1688,7 +1693,8 @@ PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessToler
     return result;
 }
 
-PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance) {
+PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance,
+                           const std::function<void()> &checkpoint) {
     PenContour result;
     if (loops.isEmpty()) {
         result.error = QStringLiteral("A Pen contour needs an outer path");
@@ -1717,7 +1723,8 @@ PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessToleran
 
     result.loops.reserve(loops.size());
     for (int loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
-        PenContour loop = buildPenContour(loops[loopIndex].points, flatnessTolerance);
+        if (checkpoint) checkpoint();
+        PenContour loop = buildPenContour(loops[loopIndex].points, flatnessTolerance, checkpoint);
         if (!loop.valid()) {
             result.crossings += loop.crossings;
             result.error = loop.error.isEmpty()
@@ -1743,6 +1750,7 @@ PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessToleran
         }
         for (int rightIndex = leftIndex + 1;
              rightIndex < result.loops.size(); ++rightIndex) {
+            if (checkpoint) checkpoint();
             if (rightIndex == outerIndex) {
                 continue;
             }
@@ -1761,7 +1769,7 @@ PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessToleran
             result.crossings += contourPairCrossings(
                 result.loops[leftIndex].segments,
                 result.loops[rightIndex].segments,
-                std::max(flatnessTolerance, 1e-5));
+                std::max(flatnessTolerance, 1e-5), checkpoint);
         }
     }
     if (!result.crossings.isEmpty()) {

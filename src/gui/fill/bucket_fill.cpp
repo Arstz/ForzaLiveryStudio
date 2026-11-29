@@ -6,6 +6,8 @@
 namespace gui {
 namespace {
 
+constexpr int kBucketCheckpointInterval = 4096;
+
 bool matchesSeed(QRgb pixel, QRgb seed, int tolerance) {
     if (qAlpha(seed) == 0) {
         return qAlpha(pixel) == 0;
@@ -23,8 +25,10 @@ bool matchesSeed(QRgb pixel, QRgb seed, int tolerance) {
 
 BucketFillResult floodGuideRegion(const QImage &source,
                                   const QPoint &seed,
-                                  int tolerance) {
+                                  int tolerance,
+                                  const std::function<bool()> &cancelled) {
     BucketFillResult result;
+    if (cancelled && cancelled()) return result;
     if (source.isNull()) {
         result.error = QStringLiteral("The selected guide layer has no image");
         return result;
@@ -61,7 +65,12 @@ BucketFillResult floodGuideRegion(const QImage &source,
     quint64 greenSum = 0;
     quint64 blueSum = 0;
     quint64 alphaSum = 0;
+    int untilCheckpoint = kBucketCheckpointInterval;
     while (!stack.empty()) {
+        if (--untilCheckpoint == 0) {
+            if (cancelled && cancelled()) return {};
+            untilCheckpoint = kBucketCheckpointInterval;
+        }
         const int index = stack.back();
         stack.pop_back();
         if (visited[static_cast<size_t>(index)] != 0) {
@@ -112,7 +121,8 @@ BucketFillResult floodGuideRegion(const QImage &source,
     return result;
 }
 
-QImage bucketMaskPreview(const BucketFillResult &fill, const QColor &color) {
+QImage bucketMaskPreview(const BucketFillResult &fill, const QColor &color,
+                         const std::function<bool()> &cancelled) {
     if (!fill.valid()) {
         return {};
     }
@@ -121,9 +131,11 @@ QImage bucketMaskPreview(const BucketFillResult &fill, const QColor &color) {
         : color;
     previewColor.setAlpha(color.alpha());
     QImage preview(fill.imageSize, QImage::Format_ARGB32_Premultiplied);
+    if (preview.isNull()) return {};
     preview.fill(Qt::transparent);
     const QRgb previewPixel = qPremultiply(previewColor.rgba());
     for (int y = fill.bounds.top(); y <= fill.bounds.bottom(); ++y) {
+        if (cancelled && cancelled()) return {};
         QRgb *row = reinterpret_cast<QRgb *>(preview.scanLine(y));
         const size_t offset = static_cast<size_t>(y) * fill.imageSize.width();
         for (int x = fill.bounds.left(); x <= fill.bounds.right(); ++x) {

@@ -105,7 +105,7 @@ QString shapeName(quint16 shapeId) {
         && shapeId < kFirstXbox360ExclusiveShapeId + kShapeFamilySize;
     if (range != nullptr || isAnimal) {
         return QStringLiteral("%1_0x%2")
-            .arg(QString::fromLatin1(isAnimal ? "Animals" : range->prefix))
+            .arg(QString::fromLatin1(isAnimal ? "Animals (xb360 only)" : range->prefix))
             .arg(shapeId, 4, 16, QLatin1Char('0'));
     }
 

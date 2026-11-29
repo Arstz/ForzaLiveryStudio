@@ -14,6 +14,7 @@ Medium changes:
     -Rework bucket to be object aware
     -Contour and mesh caching to improve transform performance
     -Add parts persistance in project
+    -3D preview fails to draw detached
 
 Big changes:
     -Vulcan migration(?)

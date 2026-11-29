@@ -8,7 +8,7 @@
 namespace gui {
 namespace {
 
-QString unsupportedSvgFeature(const QByteArray &svg) {
+QString unsupportedSvgFeature(const QByteArray &svg, const std::function<bool()> &cancelled) {
     QXmlStreamReader reader(svg);
     const QSet<QString> unsupportedElements = {
         QStringLiteral("clippath"),
@@ -23,6 +23,7 @@ QString unsupportedSvgFeature(const QByteArray &svg) {
         QStringLiteral("textpath"),
     };
     while (!reader.atEnd()) {
+        if (cancelled && cancelled()) return {};
         reader.readNext();
         if (!reader.isStartElement()) {
             continue;
@@ -48,8 +49,8 @@ QString unsupportedSvgFeature(const QByteArray &svg) {
 
 class SvgCaptureEngine final : public QPaintEngine {
 public:
-    SvgCaptureEngine()
-        : QPaintEngine(QPaintEngine::AllFeatures) {
+    explicit SvgCaptureEngine(const std::function<bool()> &cancelled)
+        : QPaintEngine(QPaintEngine::AllFeatures), cancelled_(cancelled) {
     }
 
     bool begin(QPaintDevice *) override {
@@ -70,6 +71,7 @@ public:
     }
 
     void drawPath(const QPainterPath &path) override {
+        if (cancelled_ && cancelled_()) return;
         if (state == nullptr || path.isEmpty()) {
             return;
         }
@@ -125,6 +127,7 @@ public:
     }
 
     void drawTextItem(const QPointF &position, const QTextItem &textItem) override {
+        if (cancelled_ && cancelled_()) return;
         if (state == nullptr || textItem.text().isEmpty()) {
             return;
         }
@@ -162,6 +165,7 @@ public:
             QString prefix;
             prefix.reserve(text.size());
             for (const QChar character : text) {
+                if (cancelled_ && cancelled_()) return;
                 const qreal offset = metrics.horizontalAdvance(prefix);
                 QPainterPath glyph;
                 glyph.addText(position + QPointF(offset, 0.0), font, QString(character));
@@ -188,6 +192,8 @@ public:
     QString fallbackReason;
 
 private:
+    const std::function<bool()> &cancelled_;
+
     void markUnsupported(const QString &feature) {
         if (fallbackReason.isEmpty()) {
             fallbackReason = QStringLiteral("SVG object selection does not support %1")
@@ -198,8 +204,8 @@ private:
 
 class SvgCaptureDevice final : public QPaintDevice {
 public:
-    explicit SvgCaptureDevice(const QSize &size)
-        : size_(size) {
+    SvgCaptureDevice(const QSize &size, const std::function<bool()> &cancelled)
+        : engine(cancelled), size_(size) {
     }
 
     QPaintEngine *paintEngine() const override {
@@ -245,13 +251,15 @@ private:
 } // namespace
 
 SvgVectorDocument extractSvgVectorObjects(const QByteArray &svg,
-                                          const QSize &logicalSize) {
+                                           const QSize &logicalSize,
+                                           const std::function<bool()> &cancelled) {
     SvgVectorDocument result;
     if (svg.isEmpty() || logicalSize.isEmpty()) {
         result.fallbackReason = QStringLiteral("SVG source or dimensions are empty");
         return result;
     }
-    const QString unsupported = unsupportedSvgFeature(svg);
+    const QString unsupported = unsupportedSvgFeature(svg, cancelled);
+    if (cancelled && cancelled()) return result;
     if (!unsupported.isEmpty()) {
         result.fallbackReason = QStringLiteral("SVG object selection does not support %1")
                                     .arg(unsupported);
@@ -263,7 +271,8 @@ SvgVectorDocument extractSvgVectorObjects(const QByteArray &svg,
         return result;
     }
 
-    SvgCaptureDevice device(logicalSize);
+    if (cancelled && cancelled()) return result;
+    SvgCaptureDevice device(logicalSize, cancelled);
     QPainter painter(&device);
     renderer.render(&painter, QRectF(QPointF(), QSizeF(logicalSize)));
     painter.end();
@@ -281,12 +290,14 @@ bool useSvgObjectSelection(const SvgVectorDocument &document,
 }
 
 SvgVectorObjectHit svgVectorObjectAt(const SvgVectorDocument &document,
-                                     const QPointF &point) {
+                                     const QPointF &point,
+                                     const std::function<bool()> &cancelled) {
     SvgVectorObjectHit result;
     if (!document.supportsObjectSelection()) {
         return result;
     }
     for (int index = document.objects.size() - 1; index >= 0; --index) {
+        if (cancelled && cancelled()) return result;
         const SvgVectorObject &object = document.objects[index];
         if (object.path.controlPointRect().contains(point)
             && object.path.contains(point)) {

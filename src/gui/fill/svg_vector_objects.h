@@ -3,6 +3,8 @@
 #include <QtCore>
 #include <QtGui>
 
+#include <functional>
+
 namespace gui {
 
 struct SvgVectorObject {
@@ -30,12 +32,14 @@ struct SvgVectorObjectHit {
 };
 
 SvgVectorDocument extractSvgVectorObjects(const QByteArray &svg,
-                                          const QSize &logicalSize);
+                                           const QSize &logicalSize,
+                                           const std::function<bool()> &cancelled = {});
 
 bool useSvgObjectSelection(const SvgVectorDocument &document,
                            bool rasterFallbackRequested);
 
 SvgVectorObjectHit svgVectorObjectAt(const SvgVectorDocument &document,
-                                     const QPointF &point);
+                                     const QPointF &point,
+                                     const std::function<bool()> &cancelled = {});
 
 } // namespace gui

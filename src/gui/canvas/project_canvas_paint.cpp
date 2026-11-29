@@ -866,22 +866,7 @@ QImage ProjectCanvas::guideImage(const fls::scene::GuideLayer &guide) const {
     if (cached != guideImageCache_.constEnd()) {
         return cached.value();
     }
-    QImage image;
-    if (!pixelBytes.isEmpty() && width > 0 && height > 0) {
-        image = QImage(reinterpret_cast<const uchar *>(pixelBytes.constData()),
-                       width,
-                       height,
-                       width * 4,
-                       QImage::Format_ARGB32_Premultiplied).copy();
-    } else {
-        image = decodeGuideImage(encodedBytes, format);
-    }
-    if (!image.isNull()) {
-        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        if (!guide.imageTopDown) {
-            image = image.mirrored(false, true);
-        }
-    }
+    const QImage image = img != nullptr ? decodeGuideImage(*img, guide.imageTopDown) : QImage();
     guideImageCache_.insert(cacheKey, image);
     return image;
 }

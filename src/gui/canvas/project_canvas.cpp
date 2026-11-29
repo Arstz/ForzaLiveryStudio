@@ -93,6 +93,9 @@ ProjectCanvas::ProjectCanvas(QWidget *parent)
         update();
         scheduleSelectionFlashTimer();
     });
+    bucket_.warningTimer.setSingleShot(true);
+    bucket_.warningTimer.setTimerType(Qt::PreciseTimer);
+    connect(&bucket_.warningTimer, &QTimer::timeout, this, &ProjectCanvas::warnAboutBucketWork);
 
     tools_.push_back(std::make_unique<SelectTool>(*this));
     tools_.push_back(std::make_unique<MoveTool>(*this));
@@ -108,7 +111,9 @@ ProjectCanvas::ProjectCanvas(QWidget *parent)
     activeTool_ = tools_.front().get();
 }
 
-ProjectCanvas::~ProjectCanvas() = default;
+ProjectCanvas::~ProjectCanvas() {
+    stopBucketWork();
+}
 
 void ProjectCanvas::setProject(fls::Project *project) {
     meshFillSourceId_.clear();
@@ -148,6 +153,14 @@ void ProjectCanvas::setEditorState(EditorState *state) {
         connect(state_, &EditorState::canvasRepaintRequested, this, &ProjectCanvas::reloadPathFigure);
         connect(state_, &EditorState::projectStructureChanged, this, &ProjectCanvas::syncPathFigureSelection);
         connect(state_, &EditorState::transformLiveChanged, this, &ProjectCanvas::reloadPathFigure);
+        const auto invalidateBucket = [this]() {
+            if (tool_ == QStringLiteral("bucket")) clearBucketPreview();
+        };
+        connect(state_, &EditorState::selectionChanged, this, invalidateBucket);
+        connect(state_, &EditorState::activeSectionChanged, this, invalidateBucket);
+        connect(state_, &EditorState::projectGeometryChanged, this, invalidateBucket);
+        connect(state_, &EditorState::projectStructureChanged, this, invalidateBucket);
+        connect(state_, &EditorState::transformLiveChanged, this, invalidateBucket);
     }
     setProject(state_ == nullptr ? nullptr : state_->project());
 }
@@ -516,6 +529,7 @@ void ProjectCanvas::setGuideLayersVisible(bool visible) {
         return;
     }
     options_.guideLayersVisible = visible;
+    if (!visible && tool_ == QStringLiteral("bucket")) clearBucketPreview();
     invalidateCanvasImageCaches();
     update();
 }
@@ -907,6 +921,10 @@ void ProjectCanvas::setPathProjectRequestedCallback(std::function<bool()> callba
 }
 
 bool ProjectCanvas::savePathFigure(bool selectFigure) {
+    return savePathFigure(selectFigure, PathFigureRefresh::Reload);
+}
+
+bool ProjectCanvas::savePathFigure(bool selectFigure, PathFigureRefresh refresh) {
     if (state_ == nullptr
         || (tool_ != QStringLiteral("pen") && tool_ != QStringLiteral("lining"))) {
         return false;
@@ -984,7 +1002,11 @@ bool ProjectCanvas::savePathFigure(bool selectFigure) {
     state_->commitProjectEdit();
     state_->noteProjectStructureChanged();
     syncingPathFigure_ = false;
-    reloadPathFigure();
+    if (refresh == PathFigureRefresh::Reload) {
+        reloadPathFigure();
+    } else {
+        path.resetHover();
+    }
 
     return true;
 }

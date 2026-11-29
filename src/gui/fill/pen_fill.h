@@ -84,8 +84,11 @@ struct PenFillResult {
     QString error;
 };
 
-PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance = 0.01);
-PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance = 0.01);
+inline constexpr double kDefaultPenContourFlatness = 0.01;
+PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance = kDefaultPenContourFlatness,
+                           const std::function<void()> &checkpoint = {});
+PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance = kDefaultPenContourFlatness,
+                           const std::function<void()> &checkpoint = {});
 PenPrimitive buildPenPrimitive(int shapeId, const ShapeGeometry &geometry);
 QVector<PenPrimitive> buildPenPrimitiveCatalog(const ShapeGeometryStore &geometry,
                                                int firstShapeId = 101,

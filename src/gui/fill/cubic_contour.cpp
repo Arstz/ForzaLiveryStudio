@@ -21,6 +21,7 @@ constexpr double kCutoutMergeTolerance = 4.0;
 constexpr double kCutoutMergeWidthFraction = 0.2;
 constexpr int kMaskBoundaryBand = 5;
 constexpr int kMaximumMaskFitAttempts = 5;
+constexpr int kMaskCheckpointInterval = 4096;
 constexpr double kOutwardMaskGrowthFraction = 0.4;
 constexpr double kDetailedMaskMissFraction = 0.0075;
 constexpr double kDetailedMaskSpillFraction = 0.1;
@@ -52,7 +53,8 @@ double distance2(QPointF p, QPointF a, QPointF b) {
     const QPointF delta = p - a - d * t;
     return QPointF::dotProduct(delta, delta);
 }
-QPolygonF simplifyPolyline(const QPolygonF &points, double tolerance) {
+QPolygonF simplifyPolyline(const QPolygonF &points, double tolerance,
+                           const std::function<void()> &checkpoint) {
     if (points.size() < 3)
         return points;
     QVector<char> retained(points.size(), false);
@@ -60,6 +62,7 @@ QPolygonF simplifyPolyline(const QPolygonF &points, double tolerance) {
     retained.back() = true;
     QVector<std::pair<int, int>> pending{{0, points.size() - 1}};
     while (!pending.isEmpty()) {
+        if (checkpoint) checkpoint();
         const auto [first, last] = pending.back();
         pending.removeLast();
         double maximum = tolerance * tolerance;
@@ -91,12 +94,15 @@ quint64 key(QPoint p) {
 struct Reference {
     QPolygonF p;
     QVector<double> arc;
+    const std::function<void()> &checkpoint;
     bool closed = true;
     bool relaxCornerTangents = false;
     double perimeter = 0;
     double outlierFraction = 0;
-    explicit Reference(QPolygonF polygon, double trim = 0, bool relax = false, bool cyclic = true)
-        : p(std::move(polygon)), closed(cyclic), relaxCornerTangents(relax), outlierFraction(trim) {
+    Reference(QPolygonF polygon, const std::function<void()> &checkpoint,
+              double trim = 0, bool relax = false, bool cyclic = true)
+        : p(std::move(polygon)), checkpoint(checkpoint), closed(cyclic),
+          relaxCornerTangents(relax), outlierFraction(trim) {
         while (closed && p.size() > 1 && p.front() == p.back())
             p.removeLast();
         for (int i = 0; i < p.size(); ++i) {
@@ -213,7 +219,7 @@ QPolygonF rectilinearNotch(const Reference &ref, double start, double end) {
     for (const auto &entry : ordered)
         if (raw.isEmpty() || length(entry.second - raw.back()) > 1e-6)
             raw.push_back(entry.second);
-    const auto simplified = simplifyPolyline(raw, kNotchSimplificationTolerance);
+    const auto simplified = simplifyPolyline(raw, kNotchSimplificationTolerance, ref.checkpoint);
 
     return simplified.size() >= 3 && simplified.size() <= kNotchMaximumPoints
         ? simplified : QPolygonF();
@@ -300,6 +306,7 @@ bool fitCornerControls(const QVector<QPointF> &data, const QVector<double> &para
 }
 
 Span fitSpan(const Reference &ref, Knot a, Knot b) {
+    if (ref.checkpoint) ref.checkpoint();
     Span result{a, b};
     const auto data = samples(ref, a.s, b.s);
     const SampleBoundary boundary(data);
@@ -312,6 +319,7 @@ Span fitSpan(const Reference &ref, Knot a, Knot b) {
         u[i] = double(i) / (u.size() - 1);
     FillBoundarySegment curve{p0, p0 + ta * (arc / 3), p3, true, p3 - tb * (arc / 3)};
     for (int iteration = 0; iteration < 8; ++iteration) {
+        if (ref.checkpoint) ref.checkpoint();
         double aa = 0, ab = 0, bb = 0, ar = 0, br = 0;
         for (int i = 1; i + 1 < data.size(); ++i) {
             const double t = u[i], v = 1 - t, b0 = v * v * v, b1 = 3 * v * v * t,
@@ -377,6 +385,7 @@ Span fitSpan(const Reference &ref, Knot a, Knot b) {
 }
 
 double lineError(const Reference &ref, const Span &span) {
+    if (ref.checkpoint) ref.checkpoint();
     const auto data = samples(ref, span.a.s, span.b.s);
     const SampleBoundary boundary(data);
     const QPointF start = data.front(), end = data.back();
@@ -510,6 +519,7 @@ QVector<Knot> initialKnots(const Reference &ref, double scale) {
     const double radius = std::min(scale, ref.perimeter / 12);
     // Persistent turning at two scales distinguishes corners from stair steps.
     for (double s = 0; s < ref.perimeter; s += 0.5) {
+        if (ref.checkpoint) ref.checkpoint();
         const auto turn = [&](double r) {
             return std::acos(std::clamp(QPointF::dotProduct(unit(ref.point(s) - ref.point(s - r)),
                                                             unit(ref.point(s + r) - ref.point(s))),
@@ -523,6 +533,7 @@ QVector<Knot> initialKnots(const Reference &ref, double scale) {
               [](auto a, auto b) { return a.score > b.score; });
     QVector<Knot> result;
     for (const auto candidate : candidates) {
+        if (ref.checkpoint) ref.checkpoint();
         bool near = false;
         for (const auto &k : result) {
             const double d = std::abs(k.s - candidate.s);
@@ -556,9 +567,10 @@ QVector<Knot> initialKnots(const Reference &ref, double scale) {
 void preserveSteppedCorners(const Reference &ref, QVector<Knot> &knots) {
     QPolygonF closed = ref.p;
     closed.push_back(closed.front());
-    auto simplified = simplifyPolyline(closed, kNotchSimplificationTolerance);
+    auto simplified = simplifyPolyline(closed, kNotchSimplificationTolerance, ref.checkpoint);
     simplified.removeLast();
     for (int index = 0; index < simplified.size(); ++index) {
+        if (ref.checkpoint) ref.checkpoint();
         const QPointF before = simplified[(index + simplified.size() - 1) % simplified.size()];
         const QPointF point = simplified[index];
         const QPointF after = simplified[(index + 1) % simplified.size()];
@@ -598,7 +610,7 @@ void classifyJoins(QVector<PenPoint> &points) {
 }
 
 std::vector<std::uint8_t> removeRasterPinholes(const std::vector<std::uint8_t> &mask, QSize size,
-                                               QRect bounds) {
+                                               QRect bounds, const std::function<void()> &checkpoint) {
     if (size.width() <= 0 || size.height() <= 0 ||
         mask.size() != size_t(size.width()) * size.height())
         return mask;
@@ -608,7 +620,9 @@ std::vector<std::uint8_t> removeRasterPinholes(const std::vector<std::uint8_t> &
     QVector<int> pending, component;
     constexpr int kMaximumPinholeArea = 8;
     const int width = size.width();
-    for (int y = bounds.top(); y <= bounds.bottom(); ++y)
+    int untilCheckpoint = kMaskCheckpointInterval;
+    for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+        if (checkpoint) checkpoint();
         for (int x = bounds.left(); x <= bounds.right(); ++x) {
             const int first = y * width + x;
             if (mask[first] || seen[first])
@@ -619,6 +633,10 @@ std::vector<std::uint8_t> removeRasterPinholes(const std::vector<std::uint8_t> &
             seen[first] = 1;
             bool exterior = false;
             while (!pending.isEmpty()) {
+                if (--untilCheckpoint == 0) {
+                    if (checkpoint) checkpoint();
+                    untilCheckpoint = kMaskCheckpointInterval;
+                }
                 const int index = pending.back();
                 pending.removeLast();
                 const int px = index % width, py = index / width;
@@ -642,6 +660,7 @@ std::vector<std::uint8_t> removeRasterPinholes(const std::vector<std::uint8_t> &
                 for (int index : component)
                     cleaned[index] = 1;
         }
+    }
     return cleaned;
 }
 
@@ -651,7 +670,7 @@ CubicFitOptions rasterFitOptions(const QPolygonF &polygon,
         return options;
     QVector<double> deviations;
     double perimeter = 0;
-    const Reference ref(polygon);
+    const Reference ref(polygon, options.checkpoint);
     // Pixel teeth inflate the exact perimeter and make A/P claim the stroke is
     // narrower precisely when its boundary needs more smoothing.
     const int chords = std::max(8, int(std::ceil(ref.perimeter / 8)));
@@ -664,6 +683,7 @@ CubicFitOptions rasterFitOptions(const QPolygonF &polygon,
     const double signedArea = area(polygon);
     const double radius = std::min(8.0, ref.perimeter / 12);
     for (double s = 0; s < ref.perimeter; s += 1.0) {
+        if (ref.checkpoint) ref.checkpoint();
         const QPointF before = ref.point(s - radius), after = ref.point(s + radius);
         const QPointF chord = after - before;
         const double n = length(chord);
@@ -706,7 +726,7 @@ QImage rasterizedContourMask(const QPainterPath &path, const QRect &bounds) {
 }
 
 bool matchesRasterMask(const PenContour &contour, const std::vector<std::uint8_t> &mask,
-                       QSize size, QRect bounds) {
+                        QSize size, QRect bounds, const std::function<void()> &checkpoint) {
     const QRect fittedBounds = contour.path.boundingRect().toAlignedRect();
     const QRect checkBounds = bounds.united(fittedBounds).adjusted(-1, -1, 1, 1)
         .intersected(QRect(QPoint(0, 0), size));
@@ -714,6 +734,7 @@ bool matchesRasterMask(const PenContour &contour, const std::vector<std::uint8_t
     int selectedPixels = 0;
     int differingPixels = 0;
     for (int y = checkBounds.top(); y <= checkBounds.bottom(); ++y) {
+        if (checkpoint) checkpoint();
         const auto *rasterRow = raster.constScanLine(y - checkBounds.top());
         for (int x = checkBounds.left(); x <= checkBounds.right(); ++x) {
             const bool selected = mask[size_t(y) * size.width() + x] != 0;
@@ -747,12 +768,13 @@ struct RasterMaskDifference {
 
 RasterMaskDifference rasterMaskDifference(const PenContour &contour,
                                           const std::vector<std::uint8_t> &mask,
-                                          QSize size, QRect bounds) {
+                                          QSize size, QRect bounds, const std::function<void()> &checkpoint) {
     bounds = bounds.united(contour.path.boundingRect().toAlignedRect())
                  .intersected(QRect(QPoint(0, 0), size));
     const QImage raster = rasterizedContourMask(contour.path, bounds);
     RasterMaskDifference difference;
     for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+        if (checkpoint) checkpoint();
         const auto *row = raster.constScanLine(y - bounds.top());
         for (int x = bounds.left(); x <= bounds.right(); ++x) {
             const bool selected = mask[size_t(y) * size.width() + x] != 0;
@@ -766,13 +788,14 @@ RasterMaskDifference rasterMaskDifference(const PenContour &contour,
 }
 
 std::vector<std::uint8_t> expandMask(const std::vector<std::uint8_t> &mask, QSize size,
-                                     QRect bounds, int radius) {
+                                     QRect bounds, int radius, const std::function<void()> &checkpoint) {
     auto expanded = mask;
     const QRect imageBounds(QPoint(0, 0), size);
     for (int step = 0; step < radius; ++step) {
         const auto previous = expanded;
         bounds = bounds.adjusted(-1, -1, 1, 1).intersected(imageBounds);
-        for (int y = bounds.top(); y <= bounds.bottom(); ++y)
+        for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+            if (checkpoint) checkpoint();
             for (int x = bounds.left(); x <= bounds.right(); ++x) {
                 const size_t index = size_t(y) * size.width() + x;
                 if (!previous[index])
@@ -786,6 +809,7 @@ std::vector<std::uint8_t> expandMask(const std::vector<std::uint8_t> &mask, QSiz
                 if (y + 1 < size.height())
                     expanded[index + size.width()] = 1;
             }
+        }
     }
 
     return expanded;
@@ -801,7 +825,7 @@ int contourNodeCount(const QVector<PenLoop> &loops) {
 } // namespace
 
 QVector<QPolygonF> pixelBoundaryLoops(const std::vector<std::uint8_t> &mask, QSize size,
-                                      QRect bounds) {
+                                      QRect bounds, const std::function<void()> &checkpoint) {
     QVector<QPolygonF> loops;
     if (size.width() <= 0 || size.height() <= 0 ||
         mask.size() != size_t(size.width()) * size.height())
@@ -822,7 +846,8 @@ QVector<QPolygonF> pixelBoundaryLoops(const std::vector<std::uint8_t> &mask, QSi
         starts[key(a)].push_back(edges.size());
         edges.push_back({a, b, d});
     };
-    for (int y = bounds.top(); y <= bounds.bottom(); ++y)
+    for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+        if (checkpoint) checkpoint();
         for (int x = bounds.left(); x <= bounds.right(); ++x) {
             if (!selected(x, y))
                 continue;
@@ -835,13 +860,16 @@ QVector<QPolygonF> pixelBoundaryLoops(const std::vector<std::uint8_t> &mask, QSi
             if (!selected(x - 1, y))
                 add({x, y + 1}, {x, y}, 3);
         }
+    }
     for (int first = 0; first < edges.size(); ++first) {
         if (edges[first].used)
             continue;
+        if (checkpoint) checkpoint();
         QPolygonF loop;
         int current = first;
         bool closed = false;
         for (int count = 0; count <= edges.size(); ++count) {
+            if (checkpoint && count % kMaskCheckpointInterval == 0) checkpoint();
             auto &edge = edges[current];
             edge.used = true;
             loop.push_back(edge.a);
@@ -890,7 +918,7 @@ static QVector<PenPoint> fitContourSpans(const QPolygonF &boundary,
     for (auto p : boundary)
         if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
             return {};
-    const Reference ref(boundary, options.outlierFraction,
+    const Reference ref(boundary, options.checkpoint, options.outlierFraction,
         options.relaxCornerTangents || (options.adaptToRasterNoise
             && (options.preserveRasterNotches || options.tolerance >= kRasterCornerFitTolerance)
             && simplify && closed), closed);
@@ -1077,7 +1105,8 @@ QVector<PenPoint> fitCubicPolyline(const QPolygonF &boundary, const CubicFitOpti
     return fitContourSpans(boundary, options, true, false);
 }
 
-QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error) {
+QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error,
+                                const std::function<void()> &checkpoint) {
     QVector<PenLoop> loops;
     QVector<PenPoint> points;
     bool open = false;
@@ -1117,6 +1146,7 @@ QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error) {
         points.clear();
     };
     for (int i = 0; i < path.elementCount(); ++i) {
+        if (checkpoint) checkpoint();
         const auto e = path.elementAt(i);
         const QPointF p(e.x, e.y);
         if (e.isMoveTo()) {
@@ -1151,6 +1181,7 @@ QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error) {
         return std::abs(aa) > std::abs(bb);
     });
     for (int i = 1; i < loops.size(); ++i) {
+        if (checkpoint) checkpoint();
         if (!penPath(loops.front().points).contains(loops[i].points.front().position)) {
             if (error)
                 *error = QStringLiteral("The outline contains multiple independent outer contours");
@@ -1158,7 +1189,7 @@ QVector<PenLoop> cubicPathLoops(const QPainterPath &path, QString *error) {
         }
         loops[i].kind = PenLoopKind::Cutout;
     }
-    const auto contour = buildPenContour(loops);
+    const auto contour = buildPenContour(loops, kDefaultPenContourFlatness, checkpoint);
     if (!contour.valid()) {
         if (error)
             *error = contour.error;
@@ -1186,11 +1217,11 @@ PenLoop fitMaskLoop(const QPolygonF &polygon, CubicFitOptions fit, double corner
         if (options.tolerance < 2.0)
             options.outlierFraction = 0;
         PenLoop loop{fitContourSpans(polygon, options, simplify && attempt == 0), kind};
-        if (buildPenContour(loop.points).valid())
+        if (buildPenContour(loop.points, kDefaultPenContourFlatness, options.checkpoint).valid())
             return loop;
         if (simplify && attempt == 0) {
             loop.points = fitContourSpans(polygon, options, false);
-            if (buildPenContour(loop.points).valid())
+            if (buildPenContour(loop.points, kDefaultPenContourFlatness, options.checkpoint).valid())
                 return loop;
         }
         for (double scale : kHandleRepairScales) {
@@ -1199,7 +1230,7 @@ PenLoop fitMaskLoop(const QPolygonF &polygon, CubicFitOptions fit, double corner
                 point.incoming *= scale;
                 point.outgoing *= scale;
             }
-            if (buildPenContour(contracted.points).valid())
+            if (buildPenContour(contracted.points, kDefaultPenContourFlatness, options.checkpoint).valid())
                 return contracted;
         }
     }
@@ -1208,7 +1239,13 @@ PenLoop fitMaskLoop(const QPolygonF &polygon, CubicFitOptions fit, double corner
 } // namespace
 
 QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize size, QRect bounds,
-                                 const CubicFitOptions &options, QString *error) {
+                                  const CubicFitOptions &options, QString *error) {
+    const auto &checkpoint = options.checkpoint;
+    const auto buildContour = [&checkpoint](const QVector<PenLoop> &loops) {
+        return buildPenContour(loops, kDefaultPenContourFlatness, checkpoint);
+    };
+
+    if (checkpoint) checkpoint();
     if (options.outwardFitPixels > 0 && options.adaptToRasterNoise) {
         CubicFitOptions baseOptions = options;
         baseOptions.outwardFitPixels = 0;
@@ -1218,11 +1255,11 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
         const int selected = int(std::count_if(mask.begin(), mask.end(),
                                                 [](std::uint8_t value) { return value != 0; }));
         const int allowedMisses = std::max(2, int(std::floor(selected * kCubicMaskMissingAreaFraction)));
-        if (rasterMaskDifference(buildPenContour(best), mask, size, bounds).missed <= allowedMisses)
+        if (rasterMaskDifference(buildContour(best), mask, size, bounds, checkpoint).missed <= allowedMisses)
             return best;
 
-        const auto cleaned = removeRasterPinholes(mask, size, bounds);
-        const auto originalPolygons = pixelBoundaryLoops(cleaned, size, bounds);
+        const auto cleaned = removeRasterPinholes(mask, size, bounds, checkpoint);
+        const auto originalPolygons = pixelBoundaryLoops(cleaned, size, bounds, checkpoint);
         const int originalArea = int(std::count_if(cleaned.begin(), cleaned.end(),
                                                     [](std::uint8_t value) { return value != 0; }));
         const int maximumNodes = std::max(contourNodeCount(best) * 2,
@@ -1232,12 +1269,12 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
             const QRect expandedBounds = bounds.adjusted(-radius, -radius, radius, radius)
                                              .intersected(imageBounds);
             const auto expanded = removeRasterPinholes(
-                expandMask(cleaned, size, bounds, radius), size, expandedBounds);
+                expandMask(cleaned, size, bounds, radius, checkpoint), size, expandedBounds, checkpoint);
             const int expandedArea = int(std::count_if(expanded.begin(), expanded.end(),
                                                         [](std::uint8_t value) { return value != 0; }));
             if (expandedArea > originalArea * (1.0 + kOutwardMaskGrowthFraction))
                 break;
-            const auto polygons = pixelBoundaryLoops(expanded, size, expandedBounds);
+            const auto polygons = pixelBoundaryLoops(expanded, size, expandedBounds, checkpoint);
             if (polygons.size() != originalPolygons.size())
                 break;
             bool sameWinding = true;
@@ -1248,10 +1285,10 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
             auto candidate = fitMaskContours(expanded, size, expandedBounds, baseOptions);
             if (candidate.isEmpty() || contourNodeCount(candidate) > maximumNodes)
                 continue;
-            const auto contour = buildPenContour(candidate);
+            const auto contour = buildContour(candidate);
             if (!contour.valid())
                 continue;
-            if (rasterMaskDifference(contour, mask, size, bounds).missed <= allowedMisses) {
+            if (rasterMaskDifference(contour, mask, size, bounds, checkpoint).missed <= allowedMisses) {
                 if (error)
                     error->clear();
                 return candidate;
@@ -1260,8 +1297,8 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
 
         const QRect detailedBounds = bounds.adjusted(-1, -1, 1, 1).intersected(imageBounds);
         const auto detailedMask = removeRasterPinholes(
-            expandMask(cleaned, size, bounds, 1), size, detailedBounds);
-        const auto detailedPolygons = pixelBoundaryLoops(detailedMask, size, detailedBounds);
+            expandMask(cleaned, size, bounds, 1, checkpoint), size, detailedBounds, checkpoint);
+        const auto detailedPolygons = pixelBoundaryLoops(detailedMask, size, detailedBounds, checkpoint);
         bool sameWinding = detailedPolygons.size() == originalPolygons.size();
         for (int i = 0; i < detailedPolygons.size() && sameWinding; ++i)
             sameWinding = (area(detailedPolygons[i]) > 0)
@@ -1273,9 +1310,9 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
             detailedOptions.rasterToleranceCeiling = kDetailedRasterTolerance;
             auto candidate = fitMaskContours(detailedMask, size, detailedBounds, detailedOptions);
             if (!candidate.isEmpty() && contourNodeCount(candidate) <= maximumNodes) {
-                const auto contour = buildPenContour(candidate);
+                const auto contour = buildContour(candidate);
                 if (contour.valid()) {
-                    const auto difference = rasterMaskDifference(contour, mask, size, bounds);
+                    const auto difference = rasterMaskDifference(contour, mask, size, bounds, checkpoint);
                     if (difference.missed <= selected * kDetailedMaskMissFraction
                         && difference.spill <= selected * kDetailedMaskSpillFraction) {
                         if (error)
@@ -1288,8 +1325,8 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
 
         return best;
     }
-    const auto cleaned = options.adaptToRasterNoise ? removeRasterPinholes(mask, size, bounds) : mask;
-    const auto polygons = pixelBoundaryLoops(cleaned, size, bounds);
+    const auto cleaned = options.adaptToRasterNoise ? removeRasterPinholes(mask, size, bounds, checkpoint) : mask;
+    const auto polygons = pixelBoundaryLoops(cleaned, size, bounds, checkpoint);
     if (polygons.isEmpty()) {
         if (error)
             *error = QStringLiteral("The selected mask has no closed boundary");
@@ -1314,8 +1351,8 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
             loops.push_back(fitMaskLoop(polygons[i], fit, options.cornerScale, retry,
                                        i == 0 ? PenLoopKind::Outer : PenLoopKind::Cutout));
         }
-        const auto contour = buildPenContour(loops);
-        if (contour.valid() && matchesRasterMask(contour, cleaned, size, bounds)) {
+        const auto contour = buildContour(loops);
+        if (contour.valid() && matchesRasterMask(contour, cleaned, size, bounds, checkpoint)) {
             if (error)
                 error->clear();
             return loops;
@@ -1326,16 +1363,16 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
             loops[i] = fitMaskLoop(polygons[i], fit, options.cornerScale, retry,
                 PenLoopKind::Cutout, false);
         }
-        const auto conservative = buildPenContour(loops);
-        if (conservative.valid() && matchesRasterMask(conservative, cleaned, size, bounds)) {
+        const auto conservative = buildContour(loops);
+        if (conservative.valid() && matchesRasterMask(conservative, cleaned, size, bounds, checkpoint)) {
             if (error)
                 error->clear();
             return loops;
         }
         for (int i = 1; i < loops.size(); ++i)
             loops[i] = rawMaskLoop(polygons[i], PenLoopKind::Cutout);
-        const auto simpleCutouts = buildPenContour(loops);
-        if (simpleCutouts.valid() && matchesRasterMask(simpleCutouts, cleaned, size, bounds)) {
+        const auto simpleCutouts = buildContour(loops);
+        if (simpleCutouts.valid() && matchesRasterMask(simpleCutouts, cleaned, size, bounds, checkpoint)) {
             if (error)
                 error->clear();
             return loops;
@@ -1349,7 +1386,7 @@ QVector<PenLoop> fitMaskContours(const std::vector<std::uint8_t> &mask, QSize si
         loops.push_back(rawMaskLoop(polygons[i],
                                    i == 0 ? PenLoopKind::Outer : PenLoopKind::Cutout));
     }
-    const auto contour = buildPenContour(loops);
+    const auto contour = buildContour(loops);
     if (!contour.valid()) {
         if (error)
             *error = contour.error;
