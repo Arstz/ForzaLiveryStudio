@@ -252,6 +252,12 @@ Among admissible chains, the solver prefers fewer shapes, then better curve
 and width fit. Silhouette area differences are diagnostic only. CUDA batches
 the candidate scoring; the CPU fallback uses the same section tests.
 
+After placement, Lining uses Compact Fit's boundary sampling to measure sharp
+turns on the exposed contour around joins. It tries translations, rotations,
+and length adjustments, prioritizing the sharpest unintended turn and keeping
+adjacent shapes overlapped. The authored path identifies intentional corners
+and supplies the movement scale. Shape IDs and layer count stay fixed.
+
 ### Closed thin regions
 
 `thin::fillRegion()` and `thin::fillPolygons()` fit closed regions through

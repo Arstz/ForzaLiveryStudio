@@ -1,6 +1,7 @@
 #include "lining_fill.h"
 #include "thin_fit.h"
 #include "compact_fit_catalog_internal.h"
+#include "compact_fit_quality.h"
 #include "fill_geometry.h"
 #include "lining_score.h"
 
@@ -9,7 +10,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
+#include <optional>
 #include <tuple>
 
 namespace gui {
@@ -31,6 +34,8 @@ constexpr int kDensePredecessors = 6;
 constexpr int kChainAlternatives = 12;
 constexpr int kRefinementAlternatives = 6;
 constexpr int kMaximumVerificationSections = 512;
+constexpr int kPolishLevels = 4;
+constexpr double kPolishStepFraction = 0.5;
 
 QPointF unit(const QPointF &point) {
     const double length = std::hypot(point.x(), point.y());
@@ -341,6 +346,91 @@ Polygons ribbonPolygons(const QPainterPath &path, double width) {
     return result;
 }
 
+struct PlacementInk {
+    Polygons polygons;
+    QRectF bounds;
+};
+
+PlacementInk placementInk(const Pose &pose) {
+    const auto &shape = *pose.shape->primitive;
+
+    return {catalog::mapped(shape, pose.transform), pose.transform.mapRect(shape.bounds)};
+}
+
+struct JoinContour {
+    QRectF window;
+    QRectF context;
+    Polygons clip;
+    QVector<compact::BoundaryExclusion> intentionalTurns;
+    compact::ExposedTurnMetrics metrics;
+    double observationRadius = 0.0;
+    double minimumOverlap = 0.0;
+
+    compact::ExposedTurnMetrics measure(const Polygons &ink) const {
+        return compact::BoundaryModel::measureExposedTurns(ink, window, observationRadius, intentionalTurns);
+    }
+};
+
+Polygons nearbyInk(const QVector<PlacementInk> &ink, const JoinContour &join, qsizetype skip = -1) {
+    Polygons nearby;
+    for (qsizetype index = 0; index < ink.size(); ++index) {
+        if (index != skip && ink[index].bounds.intersects(join.context)) {
+            nearby += ink[index].polygons;
+        }
+    }
+
+    return catalog::intersect(catalog::unite(nearby), join.clip);
+}
+
+struct TurnScore {
+    double maximum = 0.0;
+    double energy = 0.0;
+    int count = 0;
+
+    void add(const compact::ExposedTurnMetrics &metrics) {
+        maximum = std::max(maximum, metrics.maximumTurn);
+        energy += metrics.energy;
+        count += metrics.sharpTurns;
+    }
+};
+
+bool improvesTurns(const TurnScore &candidate, const TurnScore &current) {
+    const double difference = candidate.maximum - current.maximum;
+    if (std::abs(difference) > catalog::kVerificationClearance) {
+        return difference < 0.0;
+    }
+
+    return candidate.energy + catalog::kVerificationClearance < current.energy;
+}
+
+QVector<QTransform> polishMoves(const Span &span, const QRectF &bounds, double step) {
+    const auto chord = unit(span.end - span.start);
+    const auto along = chord.isNull() ? span.from.direction : chord;
+    const auto across = normal(along);
+    QVector<QTransform> result;
+    for (const auto &direction : {along, across, unit(along + across), unit(along - across)}) {
+        for (const double sign : {-1.0, 1.0}) {
+            const auto translation = direction * (sign * step);
+            result.push_back(QTransform::fromTranslate(translation.x(), translation.y()));
+        }
+    }
+    for (const auto &pivot : {span.start, span.end}) {
+        const QTransform axes(along.x(), along.y(), across.x(), across.y(), pivot.x(), pivot.y());
+        const auto local = axes.inverted();
+        const double radius = QLineF(pivot, bounds.center()).length() + std::hypot(bounds.width(), bounds.height()) * 0.5;
+        const double length = std::max({radius, span.from.width, span.to.width});
+        for (const double sign : {-1.0, 1.0}) {
+            const double movement = sign * step / length;
+            QTransform rotation;
+            rotation.rotateRadians(movement);
+            result.push_back(local * rotation * axes);
+            result.push_back(local * QTransform::fromScale(1.0 + movement, 1.0) * axes);
+        }
+    }
+
+    return result;
+}
+
 class Solver {
 public:
     Solver(const QVector<PenPoint> &points, double width, const QVector<catalog::Primitive> &primitives,
@@ -397,6 +487,12 @@ public:
             result.fill.cancelled = true;
             return result;
         }
+        const auto ribbon = chain.isEmpty() ? Polygons{} : ribbonPolygons(buildLiningRibbon(points, width), width);
+        const auto contourPolish = polishContour(&chain, ribbon);
+        if (stopped()) {
+            result.fill.cancelled = true;
+            return result;
+        }
         QJsonObject shapeCounts;
         QJsonArray selectedSpans;
         Polygons ink;
@@ -412,7 +508,8 @@ public:
             selectedSpans.append(QJsonObject{{QStringLiteral("shapeId"), shape.shapeId},
                 {QStringLiteral("from"), guide_[link.first].distance}, {QStringLiteral("to"), guide_[end].distance},
                 {QStringLiteral("curveDeviationInWidths"), link.pose.score.deviation},
-                {QStringLiteral("widthErrorInWidths"), link.pose.score.widthError}});
+                {QStringLiteral("widthErrorInWidths"), link.pose.score.widthError},
+                {QStringLiteral("guideGaps"), link.pose.score.gaps}});
             quality = lining::combine(quality, link.pose.score);
         }
         result.diagnostics = {{QStringLiteral("liningWidth"), width},
@@ -420,12 +517,12 @@ public:
             {QStringLiteral("candidateShapes"), shapes_.size()}, {QStringLiteral("shapeCounts"), shapeCounts},
             {QStringLiteral("maximumCurveDeviationInWidths"), quality.deviation},
             {QStringLiteral("maximumWidthErrorInWidths"), quality.widthError},
-            {QStringLiteral("spans"), selectedSpans}};
+            {QStringLiteral("guideGaps"), quality.gaps},
+            {QStringLiteral("spans"), selectedSpans}, {QStringLiteral("contourPolish"), contourPolish}};
         if (chain.isEmpty()) {
             result.fill.error = QStringLiteral("Lining could not follow the path with connected shapes within the fitting limits");
             return result;
         }
-        const auto ribbon = ribbonPolygons(buildLiningRibbon(points, width), width);
         const auto coverage = catalog::unite(ink);
         const auto missing = catalog::subtract(ribbon, coverage);
         result.fill.targetArea = catalog::area(ribbon);
@@ -477,6 +574,14 @@ private:
                 samples->push_back(probe(cap, std::sqrt(0.75)));
             }
         }
+    }
+
+    std::vector<Sample> verificationSamples(const Span &span) const {
+        std::vector<Sample> probes;
+        const int steps = std::clamp((span.last - span.first) * 2, kVerificationSections, kMaximumVerificationSections);
+        appendSamples(span, steps, &probes);
+
+        return probes;
     }
 
     Job jobFor(const Pose &pose, int first = 0, int last = 0) const {
@@ -644,10 +749,7 @@ private:
             }
             auto &probes = verification[pose.span];
             if (probes.empty()) {
-                const auto &segment = spans[pose.span];
-                const int steps = std::clamp((segment.last - segment.first) * 2,
-                    kVerificationSections, kMaximumVerificationSections);
-                appendSamples(segment, steps, &probes);
+                probes = verificationSamples(spans[pose.span]);
             }
             pose.score = evaluate(jobFor(pose, 0, static_cast<int>(probes.size())), probes);
             if (fits(pose.score) && containedNearGuide(pose, spans[pose.span])) {
@@ -767,6 +869,182 @@ private:
         std::reverse(result.begin(), result.end());
 
         return result;
+    }
+
+    QJsonObject polishContour(QVector<Link> *chain, const Polygons &ribbon) const {
+        if (chain->size() < 2) {
+            return {};
+        }
+        if (options_.phaseProgress) {
+            options_.phaseProgress(QStringLiteral("contourPolish"));
+        }
+        QVector<Span> spans;
+        QVector<PlacementInk> ink;
+        std::vector<JoinContour> contours;
+        for (qsizetype index = 0; index < chain->size() && !stopped(); ++index) {
+            const auto &link = (*chain)[index];
+            const int end = index + 1 < chain->size() ? (*chain)[index + 1].first : guide_.last();
+            spans.push_back(span(link.first, end));
+            ink.push_back(placementInk(link.pose));
+        }
+        QVector<int> authoredCorners{0, guide_.last()};
+        for (int index = 1; index < guide_.last(); ++index) {
+            if (guide_[index].hard
+                && component(guide_.direction(index, false), guide_.direction(index, true))
+                    < std::cos(compact::kMaximumBoundaryTurn)) {
+                authoredCorners.push_back(index);
+            }
+        }
+        TurnScore initial;
+        for (qsizetype index = 1; index < chain->size() && !stopped(); ++index) {
+            const auto &knot = guide_[(*chain)[index].first];
+            const auto padding = QPointF(knot.width, knot.width);
+            const auto overlap = catalog::intersect(ink[index - 1].polygons, ink[index].polygons);
+            const auto joint = catalog::painterPath(overlap).boundingRect();
+            const QRectF anchor(knot.center - padding, knot.center + padding);
+            const auto window = (joint.isEmpty() ? anchor : anchor.united(joint))
+                .adjusted(-knot.width, -knot.width, knot.width, knot.width);
+            const QRectF context(window.topLeft() - padding, window.bottomRight() + padding);
+            const Polygons clip{QPolygonF(context)};
+            const double radius = knot.width * kCurveTolerance * 0.5;
+            const double minimumOverlap = std::max(catalog::kVerificationClearance * catalog::kVerificationClearance,
+                std::min(catalog::area(overlap), radius * radius));
+            auto &contour = contours.emplace_back(JoinContour{window, context, clip,
+                intentionalTurns(ribbon, clip, window, authoredCorners, radius), {}, radius, minimumOverlap});
+            contour.metrics = contour.measure(nearbyInk(ink, contour));
+            initial.add(contour.metrics);
+        }
+        int accepted = 0;
+        for (int level = 0; level < kPolishLevels && !stopped(); ++level) {
+            for (qsizetype order = 0; order < chain->size() && !stopped(); ++order) {
+                const qsizetype index = level % 2 == 0 ? order : chain->size() - 1 - order;
+                if (polishPlacement(index, level, spans[index], chain, &ink, &contours)) {
+                    ++accepted;
+                }
+            }
+        }
+        TurnScore final;
+        for (const auto &contour : contours) {
+            final.add(contour.metrics);
+        }
+
+        return {{QStringLiteral("joins"), static_cast<qsizetype>(contours.size())}, {QStringLiteral("acceptedMoves"), accepted},
+                {QStringLiteral("initialSharpTurns"), initial.count}, {QStringLiteral("finalSharpTurns"), final.count},
+                {QStringLiteral("initialSharpestTurnDegrees"), initial.maximum * 180.0 / std::numbers::pi},
+                {QStringLiteral("finalSharpestTurnDegrees"), final.maximum * 180.0 / std::numbers::pi},
+                {QStringLiteral("initialEnergy"), initial.energy}, {QStringLiteral("finalEnergy"), final.energy}};
+    }
+
+    QVector<compact::BoundaryExclusion> intentionalTurns(const Polygons &ribbon, const Polygons &clip,
+                                                           const QRectF &window, const QVector<int> &authored,
+                                                           double observationRadius) const {
+        QVector<int> local;
+        for (const int index : authored) {
+            const auto &knot = guide_[index];
+            if (window.adjusted(-knot.width, -knot.width, knot.width, knot.width).contains(knot.center)) {
+                local.push_back(index);
+            }
+        }
+        if (local.isEmpty()) {
+            return {};
+        }
+        const auto target = catalog::intersect(ribbon, clip);
+        if (target.isEmpty()) {
+            return {};
+        }
+        const compact::BoundaryModel boundary(target, observationRadius);
+        QVector<compact::BoundaryExclusion> result;
+        for (const auto &corner : boundary.protectedCorners()) {
+            if (!window.contains(corner)) {
+                continue;
+            }
+            for (const int index : local) {
+                const auto &knot = guide_[index];
+                if (QLineF(knot.center, corner).length() <= knot.width) {
+                    result.push_back({corner, knot.width * kCurveTolerance});
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    bool polishPlacement(qsizetype index, int level, const Span &span, QVector<Link> *chain,
+                         QVector<PlacementInk> *ink, std::vector<JoinContour> *contours) const {
+        struct Observation {
+            JoinContour *contour;
+            Polygons unchanged;
+        };
+        struct Move {
+            Pose pose;
+            PlacementInk ink;
+            QVector<compact::ExposedTurnMetrics> metrics;
+        };
+        const auto &bounds = (*ink)[index].bounds;
+        const double step = std::ldexp(kPolishStepFraction * std::min(span.from.width, span.to.width), -level);
+        const auto influence = bounds.adjusted(-step, -step, step, step);
+        QVector<Observation> observations;
+        TurnScore bestScore;
+        for (auto &contour : *contours) {
+            if (contour.context.intersects(influence)) {
+                observations.push_back({&contour, nearbyInk(*ink, contour, index)});
+                bestScore.add(contour.metrics);
+            }
+        }
+        if (bestScore.count == 0) {
+            return false;
+        }
+        auto &link = (*chain)[index];
+        std::optional<Move> best;
+        for (const auto &adjustment : polishMoves(span, bounds, step)) {
+            if (stopped()) {
+                return false;
+            }
+            auto candidate = link.pose;
+            candidate.transform = catalog::emittedTransform(candidate.transform * adjustment);
+            if (candidate.transform == link.pose.transform || !candidate.transform.isInvertible()) {
+                continue;
+            }
+            auto moved = placementInk(candidate);
+            const auto connected = [&](qsizetype neighbor, qsizetype join) {
+                return moved.bounds.intersects((*ink)[neighbor].bounds)
+                    && catalog::area(catalog::intersect(moved.polygons, (*ink)[neighbor].polygons))
+                        >= (*contours)[join].minimumOverlap;
+            };
+            if ((index > 0 && !connected(index - 1, index - 1))
+                || (index + 1 < chain->size() && !connected(index + 1, index))) {
+                continue;
+            }
+            QVector<compact::ExposedTurnMetrics> metrics;
+            TurnScore score;
+            for (const auto &observation : observations) {
+                const auto &contour = *observation.contour;
+                const auto clipped = catalog::intersect(moved.polygons, contour.clip);
+                const auto measured = contour.measure(catalog::unite(observation.unchanged + clipped));
+                if (measured.components > contour.metrics.components || measured.holes > contour.metrics.holes) {
+                    break;
+                }
+                score.add(measured);
+                metrics.push_back(measured);
+            }
+            if (metrics.size() == observations.size() && improvesTurns(score, bestScore)) {
+                bestScore = score;
+                best = Move{candidate, std::move(moved), std::move(metrics)};
+            }
+        }
+        if (!best) {
+            return false;
+        }
+        const auto probes = verificationSamples(span);
+        link.pose = best->pose;
+        link.pose.score = evaluate(jobFor(link.pose, 0, static_cast<int>(probes.size())), probes);
+        (*ink)[index] = std::move(best->ink);
+        for (qsizetype observed = 0; observed < observations.size(); ++observed) {
+            observations[observed].contour->metrics = best->metrics[observed];
+        }
+
+        return true;
     }
 
     Guide guide_;

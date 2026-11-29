@@ -10,10 +10,12 @@ Small changes:
     -Enable 3d preview by default, stack with layers
     -Fix UV stacking in group mode
     -Account for glyph size in Convection
+    -Refactor compact fill algo to remove hardcoded shape ids
 
 Medium changes:
     -Rework bucket to be object aware
     -Contour and mesh caching to improve transform performance
+    -Add parts persistance in project
 
 Big changes:
     -Vulcan migration(?)
