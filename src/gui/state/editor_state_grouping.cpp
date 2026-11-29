@@ -40,16 +40,6 @@ void flattenLeaves(std::unique_ptr<fls::scene::Layer> node, const fls::Matrix3 &
     }
 }
 
-template <typename Cache>
-bool isContiguous(const QVector<QString> &entries, const Cache &cache) {
-    for (int i = 1; i < entries.size(); ++i) {
-        if (cache.orderByChild.value(entries[i], -1) != cache.orderByChild.value(entries[i - 1], -1) + 1) {
-            return false;
-        }
-    }
-    return true;
-}
-
 QVector<QString> childIds(const fls::scene::Group &group,
                           std::optional<fls::scene::LayerKind> kind = std::nullopt) {
     QVector<QString> ids;
@@ -75,26 +65,24 @@ bool EditorState::groupEntries(const QVector<QString> &entryIds, QString *error)
     }
     QVector<QString> entries = normalizeEntrySelection(entryIds);
     if (entries.size() < 2) {
-        return reject(QStringLiteral("Select at least two adjacent layers to group"));
+        return reject(QStringLiteral("Select at least two layers to group"));
     }
     const ProjectIndexCache &cache = projectIndexCache();
-    QString parentId = cache.parentByChild.value(entries.front());
+    const QString parentId = cache.parentByChild.value(entries.front());
     for (const QString &entryId : entries) {
-        if (cache.parentByChild.value(entryId) != parentId) {
-            return reject(QStringLiteral("Select adjacent sibling layers to group"));
+        if (cache.parentByChild.value(entryId) != parentId || entryIsGuide(entryId)) {
+            return reject(QStringLiteral("Select groupable layers with the same parent"));
         }
     }
     std::sort(entries.begin(), entries.end(), [&](const QString &a, const QString &b) {
         return cache.orderByChild.value(a, 0) < cache.orderByChild.value(b, 0);
     });
-    if (!isContiguous(entries, cache)) {
-        return reject(QStringLiteral("Select adjacent sibling layers to group"));
-    }
     fls::scene::Group *parent = groupForId(parentId);
     if (parent == nullptr) {
         return reject(QStringLiteral("Invalid group parent"));
     }
-    const int insertAt = cache.orderByChild.value(entries.front(), 0);
+    const int topmostRow = cache.orderByChild.value(entries.back());
+    const int insertAt = topmostRow - static_cast<int>(entries.size() - 1);
     bool hasContour = false;
     bool hasOther = false;
     fls::scene::Mesh *existingMesh = nullptr;

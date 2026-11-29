@@ -451,27 +451,6 @@ bool EditorState::executeCommand(const EditorCommand &request, QString *error) {
             }
         }
     }
-    if (command.type == EditorCommandType::Group) {
-        if (command.entries.size() < 2) {
-            reason = QStringLiteral("Select at least two adjacent layers to group");
-            return fail();
-        }
-        const QString parentId = parentGroupForEntry(command.entries.front());
-        QVector<int> rows;
-        for (const QString &id : command.entries) {
-            if (parentGroupForEntry(id) != parentId || entryIsGuide(id)
-                || (entryIsGroup(id) && groupForId(id)->isLiverySection)) {
-                reason = QStringLiteral("Select adjacent sibling layers");
-                return fail();
-            }
-            rows.push_back(projectIndexCache().orderByChild.value(id));
-        }
-        std::sort(rows.begin(), rows.end());
-        if (rows.back() - rows.front() + 1 != rows.size()) {
-            reason = QStringLiteral("Select adjacent sibling layers");
-            return fail();
-        }
-    }
     const bool owned = !pendingEdit_.has_value();
     if (owned) {
         if (transform || (property && isTransform(command.property))) {

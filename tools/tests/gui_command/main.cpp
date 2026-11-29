@@ -401,6 +401,46 @@ void layerSelection(Harness &h) {
         h.state->noteProjectStructureChanged();
         require(h.tree->currentIndex() == h.index(id), "model rebuild lost the selected current entry: " + id);
     }
+
+    const auto drawOrder = [&]() {
+        QStringList order;
+        for (const auto &entry : h.state->activeRenderEntries()) order.push_back(entry.nodeId);
+        return order;
+    };
+    for (bool selectOnCanvas : {false, true}) {
+        h.reset(project);
+        if (selectOnCanvas) {
+            canvas->setTool("select");
+            click(canvas, camera.worldToScreen(QPointF(200, 0)).toPoint());
+            click(canvas, camera.worldToScreen(QPointF(800, 0)).toPoint(), Qt::ControlModifier);
+        } else {
+            rowClick("4");
+            rowClick("1", Qt::ControlModifier);
+        }
+        check({"1", "4"});
+        const auto originalOrder = drawOrder();
+        h.commands.clear();
+        h.trigger("group_ungroup");
+        require(!h.commands.contains(gui::EditorCommandType::Selection), "Layers refresh fed back into editor selection");
+        require(h.state->undoStack_.size() == 1, "grouping created more than one history entry");
+        const QString groupId = h.state->parentGroupForEntry("4");
+        const auto checkGrouped = [&]() {
+            h.validate();
+            require(!groupId.isEmpty() && h.index(groupId).row() == 1
+                && h.state->parentGroupForEntry("1") == groupId, "group missed the topmost selected row");
+            require(drawOrder() == QStringList{"0", "2", "3", "1", "4", "5"}, "canvas draw order differs after grouping");
+            require(h.tree->selectionModel()->selectedRows() == QModelIndexList{h.index(groupId)}
+                && h.state->selectionEntries() == QVector<QString>{groupId}
+                && h.state->selectedLayerIds() == QSet<QString>{"1", "4"}, "group selection differs between views");
+        };
+        checkGrouped();
+        h.trigger("undo");
+        h.validate();
+        check({"1", "4"});
+        require(drawOrder() == originalOrder, "undo did not restore canvas draw order");
+        h.trigger("redo");
+        checkGrouped();
+    }
 }
 
 void properties(Harness &h) {

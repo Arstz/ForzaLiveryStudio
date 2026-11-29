@@ -1,6 +1,6 @@
 # Contour meshes
 
-Grouping adjacent sibling contours creates a Mesh. Grouping contours with an
+Grouping sibling contours creates a Mesh. Grouping contours with an
 existing Mesh extends that Mesh and preserves its scene identity. Contours and
 meshes participate in this operation separately from ordinary scene groups.
 Grouping with other layer types is rejected. Reparenting contours or meshes
