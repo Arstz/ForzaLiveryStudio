@@ -200,7 +200,8 @@ private:
     int modelLocation_ = -1;
     int liveryTexLocation_ = -1;
     int basePaintLocation_ = -1;
-    int hasLiveryLocation_ = -1;
+    int useLiveryProjectionLocation_ = -1;
+    int hasLiveryTextureLocation_ = -1;
     int useDirectUvLocation_ = -1;
     int directUvScaleLocation_ = -1;
     int sideMasksLocation_ = -1;

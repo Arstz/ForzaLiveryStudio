@@ -49,15 +49,16 @@ HeaderMetadataWidget::HeaderMetadataWidget(QWidget *parent)
     updateDescriptionHeight();
     form->addRow(QStringLiteral("Description"), descriptionEdit_);
 
-    auto *targetCarRow = new QWidget(this);
-    auto *targetCarLayout = new QHBoxLayout(targetCarRow);
+    targetCarRow_ = new QWidget(this);
+    auto *targetCarLayout = new QHBoxLayout(targetCarRow_);
     targetCarLayout->setContentsMargins(0, 0, 0, 0);
-    targetCar_ = new QLabel(targetCarRow);
+    targetCar_ = new QLabel(targetCarRow_);
     targetCar_->setWordWrap(true);
     targetCarLayout->addWidget(targetCar_, 1);
-    changeTargetCar_ = new QPushButton(QStringLiteral("Change"), targetCarRow);
+    changeTargetCar_ = new QPushButton(QStringLiteral("Change"), targetCarRow_);
     targetCarLayout->addWidget(changeTargetCar_);
-    form->addRow(QStringLiteral("Target car"), targetCarRow);
+    form->addRow(QStringLiteral("Target car"), targetCarRow_);
+    targetCarRowLabel_ = form->labelForField(targetCarRow_);
 
     const auto commit = [this]() {
         if (metadataChangedCallback_) {
@@ -85,7 +86,9 @@ HeaderMetadataWidget::HeaderMetadataWidget(QWidget *parent)
 
 void HeaderMetadataWidget::setMetadata(
     const fls::HeaderMetadata &seed, const QString &targetCar,
-    bool hasProject, bool canChangeTargetCar) {
+    bool hasProject, bool isLivery) {
+    const bool showTargetCar = hasProject && isLivery;
+
     seed_ = seed;
 
     nameEdit_->setText(seed.name);
@@ -100,7 +103,9 @@ void HeaderMetadataWidget::setMetadata(
     creatorEdit_->setEnabled(hasProject);
     yearSpin_->setEnabled(hasProject);
     monthSpin_->setEnabled(hasProject);
-    changeTargetCar_->setEnabled(hasProject && canChangeTargetCar);
+    targetCarRowLabel_->setVisible(showTargetCar);
+    targetCarRow_->setVisible(showTargetCar);
+    changeTargetCar_->setEnabled(showTargetCar);
     hint_->setVisible(!hasProject);
 }
 

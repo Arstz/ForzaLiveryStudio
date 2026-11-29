@@ -661,7 +661,9 @@ public:
             false);
 
         hint_ = new QLabel(QStringLiteral("Open a folder or select an import asset."), this);
+        hint_->setTextFormat(Qt::PlainText);
         hint_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        hint_->setWordWrap(true);
         layout->addWidget(hint_);
 
         auto *footer = new QHBoxLayout();
@@ -1185,7 +1187,7 @@ private:
                                : QStringLiteral("Double-click to open this folder."));
             return;
         }
-        hint_->setText(item->toolTip());
+        hint_->setText(QDir::toNativeSeparators(item->data(kPathRole).toString()));
     }
 
     void acceptSelection() {

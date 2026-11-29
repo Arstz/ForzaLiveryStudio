@@ -20,7 +20,7 @@ public:
     explicit HeaderMetadataWidget(QWidget *parent = nullptr);
 
     void setMetadata(const fls::HeaderMetadata &seed, const QString &targetCar,
-                     bool hasProject, bool canChangeTargetCar);
+                     bool hasProject, bool isLivery);
     void setTargetCarLabel(const QString &targetCar);
 
     fls::HeaderMetadata metadata() const;
@@ -38,6 +38,8 @@ private:
     QSpinBox *monthSpin_ = nullptr;
     QCheckBox *publishedCheck_ = nullptr;
     QTextEdit *descriptionEdit_ = nullptr;
+    QWidget *targetCarRow_ = nullptr;
+    QWidget *targetCarRowLabel_ = nullptr;
     QLabel *targetCar_ = nullptr;
     QPushButton *changeTargetCar_ = nullptr;
     QLabel *hint_ = nullptr;

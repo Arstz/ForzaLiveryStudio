@@ -176,7 +176,8 @@ uniform float material_gloss;
 uniform float material_metallic;
 uniform vec3 material_emissive;
 uniform vec3 eye_position;
-uniform int has_livery;
+uniform bool use_livery_projection;
+uniform bool has_livery_texture;
 uniform int use_direct_uv;
 uniform vec2 direct_uv_scale;
 uniform int side_count;
@@ -611,7 +612,7 @@ void main()
     }
     vec2 finishFallbackUv = materialUv;
     vec3 albedo = finishBaseColor(finishFallbackUv, surfacePaint);
-    if (has_livery == 1 && side_count > 0) {
+    if (use_livery_projection && side_count > 0) {
         if (use_direct_uv == 1) {
             vec2 atlasUv = v_uv * direct_uv_scale;
             float coverage = 0.0;
@@ -662,7 +663,7 @@ void main()
                     albedo = finishBaseColor(paintUv, surfacePaint);
                 }
             }
-            if (coverage > 0.5) {
+            if (has_livery_texture && coverage > 0.5) {
                 vec4 paint = texture(livery_tex, paintUv);
                 albedo = albedo * (1.0 - paint.a) + paint.rgb;
             }
@@ -726,7 +727,7 @@ void main()
                 albedo = finishBaseColor(bestUv, surfacePaint);
             }
         }
-        if (bestCoverage > 0.5) {
+        if (has_livery_texture && bestCoverage > 0.5) {
             vec4 paint = texture(livery_tex, bestUv);
             albedo = albedo * (1.0 - paint.a) + paint.rgb;
         }
@@ -1243,7 +1244,8 @@ void CarModelRenderer::initialize() {
     modelLocation_ = program_.uniformLocation("model");
     liveryTexLocation_ = program_.uniformLocation("livery_tex");
     basePaintLocation_ = program_.uniformLocation("base_paint");
-    hasLiveryLocation_ = program_.uniformLocation("has_livery");
+    useLiveryProjectionLocation_ = program_.uniformLocation("use_livery_projection");
+    hasLiveryTextureLocation_ = program_.uniformLocation("has_livery_texture");
     useDirectUvLocation_ = program_.uniformLocation("use_direct_uv");
     directUvScaleLocation_ = program_.uniformLocation("direct_uv_scale");
     sideMasksLocation_ = program_.uniformLocation("side_masks");
@@ -1353,7 +1355,8 @@ void CarModelRenderer::release() {
     modelLocation_ = -1;
     liveryTexLocation_ = -1;
     basePaintLocation_ = -1;
-    hasLiveryLocation_ = -1;
+    useLiveryProjectionLocation_ = -1;
+    hasLiveryTextureLocation_ = -1;
     useDirectUvLocation_ = -1;
     directUvScaleLocation_ = -1;
     sideMasksLocation_ = -1;
@@ -3811,15 +3814,19 @@ void CarModelRenderer::render(
     const QVector3D eye = view.inverted(&eyeValid).map(QVector3D(0.0f, 0.0f, 0.0f));
     program_.setUniformValue(eyePositionLocation_, eyeValid ? eye : QVector3D());
 
-    const bool hasLivery = liveryTexture != 0 && sideMaskArray_ != 0 && sideCount_ > 0;
-    if (hasLivery) {
+    const bool hasLiveryTexture = liveryTexture != 0;
+    const bool useLiveryProjection = sideMaskArray_ != 0 && sideCount_ > 0
+        && (hasLiveryTexture || debugMode_ != 0);
+
+    program_.setUniformValue(liveryTexLocation_, 0);
+    program_.setUniformValue(sideMasksLocation_, 1);
+    program_.setUniformValue(hasLiveryTextureLocation_, hasLiveryTexture);
+    if (useLiveryProjection) {
         functions->glActiveTexture(GL_TEXTURE0);
         functions->glBindTexture(GL_TEXTURE_2D, liveryTexture);
-        program_.setUniformValue(liveryTexLocation_, 0);
 
         functions->glActiveTexture(GL_TEXTURE1);
         functions->glBindTexture(GL_TEXTURE_2D_ARRAY, sideMaskArray_);
-        program_.setUniformValue(sideMasksLocation_, 1);
 
         program_.setUniformValue(sideCountLocation_, sideCount_);
         program_.setUniformValue(debugModeLocation_, debugMode_);
@@ -4006,7 +4013,7 @@ void CarModelRenderer::render(
         }
         program_.setUniformValue(
             emissiveLocation_, mesh.emissiveColor * std::max(0.0f, mesh.emissiveIntensity));
-        program_.setUniformValue(hasLiveryLocation_, (hasLivery && mesh.applyLivery) ? 1 : 0);
+        program_.setUniformValue(useLiveryProjectionLocation_, useLiveryProjection && mesh.applyLivery);
         program_.setUniformValue(useDirectUvLocation_, mesh.hasDirectLiveryUv ? 1 : 0);
         program_.setUniformValue(allowedSidesLocation_, mesh.allowedSides);
         program_.setUniformValue(materialAlphaLocation_, mesh.alpha);
@@ -4183,13 +4190,13 @@ void CarModelRenderer::render(
         functions->glDisable(GL_BLEND);
     }
 
-    if (hasLivery && wireframeVisible_ && !wireframeMeshes_.empty()) {
+    if (useLiveryProjection && hasLiveryTexture && wireframeVisible_ && !wireframeMeshes_.empty()) {
         functions->glDisable(GL_DEPTH_TEST);
         functions->glDisable(GL_CULL_FACE);
         functions->glDepthMask(GL_FALSE);
         functions->glLineWidth(1.0f);
         program_.setUniformValue(wireframeOverlayLocation_, 1);
-        program_.setUniformValue(hasLiveryLocation_, 1);
+        program_.setUniformValue(useLiveryProjectionLocation_, true);
         program_.setUniformValue(debugModeLocation_, 0);
         program_.setUniformValue(materialAlphaLocation_, 1.0f);
         program_.setUniformValue(glassSurfaceLocation_, 0);
@@ -4237,7 +4244,7 @@ void CarModelRenderer::render(
 
     paintDiagnosticsLogged_ = true;
 
-    if (hasLivery) {
+    if (useLiveryProjection) {
         functions->glActiveTexture(GL_TEXTURE1);
         functions->glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
         functions->glActiveTexture(GL_TEXTURE0);
