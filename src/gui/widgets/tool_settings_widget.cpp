@@ -44,7 +44,9 @@ ToolSettingsWidget::ToolSettingsWidget(QWidget *parent) : QWidget(parent) {
     addCheck(QStringLiteral("penAlwaysOnTop"), QStringLiteral("Always on top"), {QStringLiteral("pen")});
     addCheck(QStringLiteral("penColorAwareSnapping"), QStringLiteral("Color-aware snapping"), {QStringLiteral("pen")});
     addNumber(QStringLiteral("liningWidth"), QStringLiteral("Width"), 0.1, 256, 2, 0.5, {QStringLiteral("lining")});
-    addNumber(QStringLiteral("liningOutsideMargin"), QStringLiteral("Outside margin"), 0, 200, 0, 5, {QStringLiteral("lining")}, QStringLiteral("%"));
+    auto *rasterGuide = new QCheckBox(QStringLiteral("Use raster guide"), this);
+    rasterGuide->setEnabled(false);
+    registerField(QStringLiteral("liningUseRasterGuide"), rasterGuide, rasterGuide, {QStringLiteral("lining")});
     addCheck(QStringLiteral("autoSaveLiningPaths"), QStringLiteral("Save Path"), {QStringLiteral("lining")});
     addCheck(QStringLiteral("pipetteAutoReturn"), QStringLiteral("Auto Return"), {QStringLiteral("pipette")});
     layout_->addStretch();

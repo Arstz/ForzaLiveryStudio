@@ -57,7 +57,7 @@ target_include_directories(fls_profile_compute PUBLIC src/gui/fill)
 target_link_libraries(fls_profile_compute PUBLIC Qt6::Core)
 set_target_properties(fls_profile_compute PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 if(FLS_CUDA_AVAILABLE)
-    target_sources(fls_profile_compute PRIVATE src/gui/fill/profile_fit_cuda.cu)
+    target_sources(fls_profile_compute PRIVATE src/gui/fill/profile_fit_cuda.cu src/gui/fill/lining_score.cu)
     target_compile_definitions(fls_profile_compute PUBLIC FLS_HAS_CUDA=1)
     target_compile_options(fls_profile_compute PRIVATE
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>
@@ -314,6 +314,7 @@ qt_add_library(fls_editor_ui STATIC
     src/gui/canvas/native_shape_renderer.h
     src/gui/fill/lining_fill.cpp
     src/gui/fill/lining_fill.h
+    src/gui/fill/lining_solver.cpp
     src/gui/fill/thin_fit.cpp
     src/gui/fill/thin_fit_spans.cpp
     src/gui/fill/thin_fit_spans.h
@@ -503,6 +504,7 @@ if(FLS_BUILD_TESTS)
         src/gui/fill/thin_fit.cpp
         src/gui/fill/thin_fit_spans.cpp
         src/gui/fill/lining_fill.cpp
+        src/gui/fill/lining_solver.cpp
         src/gui/fill/compact_fit.cpp
         src/gui/fill/compact_fit_constructive.cpp
         src/gui/fill/compact_fit_whole_shapes.cpp

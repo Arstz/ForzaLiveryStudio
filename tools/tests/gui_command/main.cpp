@@ -1396,8 +1396,7 @@ void toolSettingsControls(Harness &h) {
     require(!h.window.findChild<QComboBox *>("toolSettings.liningFillMode"), "Lining still exposes alternative fill modes");
     number("liningWidth")->setValue(20);
     require(canvas->liningWidth() == 20, "Lining width did not propagate");
-    number("liningOutsideMargin")->setValue(35);
-    require(std::abs(gui::loadBehaviorSettings().liningOutsideMargin - 0.35) < 1e-9, "Lining margin did not propagate");
+    require(!check("liningUseRasterGuide")->isEnabled(), "The Lining raster guide placeholder is interactive");
     const auto completeLine = [&]() {
         click(canvas, QPoint(200, 200)); click(canvas, QPoint(400, 200));
         const QPoint point(400, 200);

@@ -33,8 +33,6 @@ a later build redeploys the repository version.
 | `shape_ids` | Enabled opaque native silhouettes. |
 | `reserve_shape_ids` | Additional enabled silhouettes, disjoint from `shape_ids`. |
 | `tasks` | Required task selections listed below. |
-| `stroke_shape_ids` | Preferred stroke silhouettes for Lining. |
-| `centerlines` | Normalized centerline definitions for Lining silhouettes. |
 
 The combined shape lists bound every task. Removing an ID from both lists
 disables it globally. Geometry must exist in the deployed native shape library
@@ -87,17 +85,9 @@ quality, and runtime through a shared bounded search budget.
 
 ## Lining catalog
 
-Lining uses the same schema, deployment lookup, and validation rules. Its catalog
-also requires explicit `centerlines` for every enabled silhouette. Keys are shape
-IDs and values are arrays of `[x, y]` pairs normalized to painted bounds.
-Coordinates must be finite and within `[0, 1]`, with at least two points and
-distinct endpoints. `stroke_shape_ids` selects preferred strokes from the enabled
-catalog.
-
-`tools/generate_lining_centerlines.py` derives definitions from opaque mesh
-triangle strips. Definitions can also be edited directly. The open-path fitter
-matches these centerlines; the closed-region API uses region and silhouette
-geometry. Their quality limits and search budgets are API settings described in
+Lining uses the same schema, deployment lookup, and validation rules. It
+derives candidate stroke geometry from the painted outline of every enabled
+silhouette. The shared catalog's task selections apply to the closed thin-region API. See
 [fill engines](FILL_ENGINES.md#lining-and-closed-thin-regions).
 
 ## Compare configurations

@@ -161,7 +161,6 @@ void MainWindow::refreshToolSettings() {
     toolSettings_->setValue(QStringLiteral("contourFillMode"), static_cast<int>(settings.contourFillMode));
     toolSettings_->setValue(QStringLiteral("bucketTolerance"), settings.bucketTolerance);
     toolSettings_->setValue(QStringLiteral("liningWidth"), canvas_->liningWidth());
-    toolSettings_->setValue(QStringLiteral("liningOutsideMargin"), settings.liningOutsideMargin * 100.0);
     const bool relative = loadTransformModeSettings().relativeMode;
     toolSettings_->setValue(QStringLiteral("relativeMode"), relative);
     checkAction(QStringLiteral("toggle_transform_relative"), relative);
@@ -185,7 +184,6 @@ void MainWindow::setToolOption(const QString &key, const QVariant &value) {
     if (key == QStringLiteral("contourFillMode")) settings.contourFillMode = static_cast<ContourFillMode>(value.toInt());
     if (key == QStringLiteral("bucketTolerance")) settings.bucketTolerance = value.toInt();
     if (key == QStringLiteral("liningWidth")) settings.liningWidth = value.toDouble();
-    if (key == QStringLiteral("liningOutsideMargin")) settings.liningOutsideMargin = value.toDouble() / 100.0;
     applyBehaviorSettings(settings);
     if (key == QStringLiteral("bucketTolerance")) canvas_->setBucketTolerance(settings.bucketTolerance);
     if (key == QStringLiteral("liningWidth")) canvas_->setLiningWidth(settings.liningWidth);

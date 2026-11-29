@@ -232,31 +232,25 @@ Analytical-seeded comparisons remain in the headless tool.
 
 ## Lining and closed thin regions
 
-`thin_fit.*` shares the Lining catalog and numeric fitting infrastructure across
-open strokes and closed thin regions. These entry points have distinct quality
-objectives; catalog membership is documented in
+Open strokes and closed thin regions share a native shape catalog. Catalog
+membership is documented in
 [Lining configuration](COMPACT_FIT_CONFIG.md#lining-catalog).
 
 ### Open Lining paths
 
-`thin::fillLiningPath()` fits explicit catalog centerlines to authored spans.
-Hard anchors delimit spans; whole-span fits precede subdivision. Full and trimmed
-profiles propose affine transforms, then bounded pose optimization adjusts the
-assembled stroke. Anchor widths interpolate through cubic segments, and endpoint
-caps participate in the requested ribbon geometry.
+`thin::fillLiningPath()` builds an ordered guide from authored anchors, cubic
+handles, interpolated widths, and endpoint caps. It derives candidate curves
+from cross-sections of each native silhouette at run time. It tests affine
+placements against the guide, beginning with the whole path, then searches
+over possible joins. Candidates for different shapes remain in contention
+through refinement.
 
-Continuity and curve accuracy take priority over count, followed by area
-coverage. Verification checks connected support, centerline deviation, width,
-tangents, and contour quality. Native taper is allowed within body-width and
-join constraints. Cleanup can adjust adjacent placements together while retaining
-those constraints. Failed verification blocks insertion.
-
-The outside margin defaults to `0.5` local widths per edge; the permitted corridor
-has width `1 + 2 * margin` times the requested width. Stored-spine fitting permits
-an offset of `0.08 + min(0.25, margin / 2)` local widths. Guide-support checks
-retain a separate `0.08` width allowance. Hard-point tangents allow twenty degrees;
-smooth subdivision joins retain five degrees. Width and contour thresholds live
-in `thin_fit.cpp`.
+Cross-sections of the emitted shapes must support the guide, keep their
+center within one quarter of the local width, and stay within half the
+local width of the requested thickness. Join checks enforce continuity.
+Among admissible chains, the solver prefers fewer shapes, then better curve
+and width fit. Silhouette area differences are diagnostic only. CUDA batches
+the candidate scoring; the CPU fallback uses the same section tests.
 
 ### Closed thin regions
 
@@ -314,7 +308,7 @@ progress reports the current phase and completed units.
 | Log | Contents |
 | --- | --- |
 | `compact_fit.log` | Replayable request/result, configuration hash, work and timing, placement history, coverage, contour metrics, and retained-failure status. |
-| `lining_fill.log` | Widths and margin, span fits, joint quality, coverage, contour metrics, shape usage, and timings. |
+| `lining_fill.log` | Replayable anchors, widths, caps, chosen spans, curve and width errors, CUDA work, and runtime. |
 | `region_extract.log` | Segmentation, line classification, cleanup, and component metrics. |
 | `region_layer.log` | Safe/Dangerous plans, draw dependencies, contour operations, rollbacks, and validation. |
 | `region_fill.log` | Per-unit fitting results, simplification measurements, and fitted-output differences. |
@@ -328,6 +322,7 @@ Build `fls_compact_fit_tests` with `FLS_BUILD_TESTS=ON`. Its diagnostic modes in
 | `--compact-fit <contour-log>` | Replay the Analytical-seeded optimizer. |
 | `--shape-config <path>` | Select the general Compact Fit catalog for the run. |
 | `--lining-tests`, `--thin-tests`, `--thin-quality-tests` | Run focused fitting checks. |
+| `--lining-replay <lining-log>` | Replay an open Lining stroke. |
 | `--thin-fit <contour-log>` | Fit a logged contour through the thin-region API. |
 | `--thin-reference <project> [comparison-project]` | Compare a project using the default thin-region options. |
 | `--thin-reference-quality <project> [comparison-project]` | Use the quality preset. |

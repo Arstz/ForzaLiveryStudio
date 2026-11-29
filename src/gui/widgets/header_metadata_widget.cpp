@@ -23,7 +23,7 @@ HeaderMetadataWidget::HeaderMetadataWidget(QWidget *parent)
     outer->addLayout(form);
 
     nameEdit_ = new QLineEdit(this);
-    form->addRow(QStringLiteral("Vinyl name"), nameEdit_);
+    form->addRow(QStringLiteral("Name"), nameEdit_);
     creatorEdit_ = new QLineEdit(this);
     form->addRow(QStringLiteral("Creator"), creatorEdit_);
     yearSpin_ = new QSpinBox(this);

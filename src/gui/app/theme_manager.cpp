@@ -1227,11 +1227,8 @@ BehaviorSettings loadBehaviorSettings() {
     result.autoSaveLiningPaths = settings.value(QStringLiteral("ui/behavior/autoSaveLiningPaths"), legacySavePaths).toBool();
     result.bucketTolerance = std::clamp(settings.value(QStringLiteral("ui/behavior/bucketTolerance"), result.bucketTolerance).toInt(), 0, 255);
     result.liningWidth = settings.value(QStringLiteral("ui/behavior/liningWidth"), result.liningWidth).toDouble();
-    result.liningOutsideMargin = settings.value(QStringLiteral("ui/behavior/liningOutsideMargin"), result.liningOutsideMargin).toDouble();
     if (!std::isfinite(result.liningWidth)) result.liningWidth = defaults.liningWidth;
-    if (!std::isfinite(result.liningOutsideMargin)) result.liningOutsideMargin = defaults.liningOutsideMargin;
     result.liningWidth = std::clamp(result.liningWidth, 0.1, 256.0);
-    result.liningOutsideMargin = std::clamp(result.liningOutsideMargin, 0.0, 2.0);
     result.showPropertyDebug = settings.value(QStringLiteral("ui/behavior/showPropertyDebug"), result.showPropertyDebug).toBool();
     result.moveToolAutoSelect = settings.value(QStringLiteral("ui/behavior/moveToolAutoSelect"), result.moveToolAutoSelect).toBool();
     const bool previousSnapping = settings.value(QStringLiteral("ui/behavior/snapToGuidelines"), result.automaticSnapping).toBool()
@@ -1316,7 +1313,6 @@ void saveBehaviorSettings(const BehaviorSettings &settings) {
     qsettings.remove(QStringLiteral("ui/behavior/bucketRegionMode"));
     qsettings.setValue(QStringLiteral("ui/behavior/bucketTolerance"), settings.bucketTolerance);
     qsettings.setValue(QStringLiteral("ui/behavior/liningWidth"), settings.liningWidth);
-    qsettings.setValue(QStringLiteral("ui/behavior/liningOutsideMargin"), settings.liningOutsideMargin);
     qsettings.setValue(QStringLiteral("ui/behavior/showPropertyDebug"), settings.showPropertyDebug);
     qsettings.setValue(QStringLiteral("ui/behavior/moveToolAutoSelect"), settings.moveToolAutoSelect);
     qsettings.setValue(QStringLiteral("ui/behavior/automaticSnapping"), settings.automaticSnapping);

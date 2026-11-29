@@ -101,9 +101,7 @@ QString elapsedDuration(double seconds) {
         .arg((rounded % 3600) / 60, 2, 10, QLatin1Char('0'));
 }
 
-QJsonObject writePenFillLog(const PenFillRequest &request,
-                     const PenFillResult &result,
-                     const QString &strategy) {
+QJsonObject fillLog(const PenFillRequest &request, const PenFillResult &result, const QString &strategy) {
     QJsonArray loops;
     const QVector<PenLoop> requestLoops = request.loops.isEmpty()
         ? QVector<PenLoop>{{request.points, PenLoopKind::Outer}}
@@ -124,6 +122,7 @@ QJsonObject writePenFillLog(const PenFillRequest &request,
                                QJsonArray{point.outgoing.x(), point.outgoing.y()});
             pointObject.insert(QStringLiteral("explicitHandles"), point.explicitHandles);
             pointObject.insert(QStringLiteral("strokeWidth"), point.strokeWidth);
+            pointObject.insert(QStringLiteral("endCap"), point.endCap);
             points.push_back(pointObject);
         }
         QJsonObject loopObject;
@@ -188,8 +187,12 @@ QJsonObject writePenFillLog(const PenFillRequest &request,
     root.insert(QStringLiteral("request"), requestObject);
     root.insert(QStringLiteral("result"), resultObject);
 
-    const QString path = QDir(QCoreApplication::applicationDirPath())
-                             .filePath(QStringLiteral("pen_fill.log"));
+    return root;
+}
+
+QJsonObject writePenFillLog(const PenFillRequest &request, const PenFillResult &result, const QString &strategy) {
+    const auto root = fillLog(request, result, strategy);
+    const QString path = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("pen_fill.log"));
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
         qWarning().noquote() << "Could not write Pen fill log to" << path;
@@ -360,24 +363,24 @@ void MainWindow::startLiningFill(const QVector<PenPoint> &points,
         return;
     }
 
-    canvas_->setLiningFillRunning(true, QStringLiteral("Tracing lining path…"));
-    canvasStatusBar_->showMessage(QStringLiteral("Tracing lining path… Press %1 to cancel")
+    canvas_->setLiningFillRunning(true, QStringLiteral("Fitting lining ribbon…"));
+    canvasStatusBar_->showMessage(QStringLiteral("Fitting lining ribbon… Press %1 to cancel")
                                  .arg(interactionShortcutText(KeyInteraction::CanvasCancelInteraction)));
 
-    const double outsideMargin = loadBehaviorSettings().liningOutsideMargin;
-    startGeneratedFillTask([points, width, primitives, outsideMargin](
+    startGeneratedFillTask([points, width, primitives](
                                const std::function<bool()> &cancelled,
                                const GeneratedFillProgress &progress) {
         auto options = thin::qualityOptions();
-        options.liningOutsideMarginWidthFraction = outsideMargin;
         options.workProgress = progress;
         QElapsedTimer timer;
         timer.start();
         auto result = thin::fillLiningPath(points, width, primitives, options, cancelled);
         PenFillRequest request;
         request.points = points;
-        const auto replay = writePenFillLog(request, result.fill, QStringLiteral("thin-lining"));
+        const auto replay = fillLog(request, result.fill, QStringLiteral("lining"));
         result.diagnostics.insert(QStringLiteral("request"), replay.value(QStringLiteral("request")));
+        result.diagnostics.insert(QStringLiteral("result"), replay.value(QStringLiteral("result")));
+        result.diagnostics.insert(QStringLiteral("liningWidth"), width);
         result.diagnostics.insert(QStringLiteral("elapsedMilliseconds"), timer.elapsed());
         result.diagnostics.insert(QStringLiteral("error"), result.fill.error);
         QFile log(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("lining_fill.log")));

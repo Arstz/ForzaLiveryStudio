@@ -131,7 +131,6 @@ enum class ContourFillMode {
 };
 
 inline constexpr int kDefaultBucketTolerance = 16;
-inline constexpr double kDefaultLiningOutsideMargin = 0.5;
 inline constexpr bool kDefaultAutomaticSnapping = true;
 inline constexpr bool kDefaultPenColorAwareSnapping = false;
 inline constexpr bool kDefaultAutoAdjustNewPenHandles = true;
@@ -148,7 +147,6 @@ struct BehaviorSettings {
     bool autoSaveLiningPaths = false;
     int bucketTolerance = kDefaultBucketTolerance;
     double liningWidth = fls::scene::kDefaultLiningWidth;
-    double liningOutsideMargin = kDefaultLiningOutsideMargin;
     bool showPropertyDebug = false;
     bool moveToolAutoSelect = false;
     bool automaticSnapping = kDefaultAutomaticSnapping;
