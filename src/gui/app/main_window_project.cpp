@@ -37,9 +37,10 @@ constexpr int kSectionBarLabelSlots[fls::kLiverySideCount] = {
 void MainWindow::setProject(fls::Project project, ProjectPreviewMode previewMode) {
     clearScratchCopy();
     if (carPreview_ != nullptr) {
-        carPreview_->cancelCarLoad();
-        if ((!project.isLivery || previewMode == ProjectPreviewMode::Clear) && carPreview_->hasModel()) {
+        if (!project.isLivery || previewMode == ProjectPreviewMode::Clear) {
             carPreview_->clearModel();
+        } else {
+            carPreview_->cancelCarLoad();
         }
     }
     state_->setProject(std::move(project));
@@ -106,7 +107,6 @@ void MainWindow::loadCarModel(const QString &path, bool automatic, const QString
             carPreviewDock_->show();
             carPreviewDock_->raise();
         }
-        updateCarUnwrapOverlay();
         canvasStatusBar_->showMessage(
             (automatic ? QStringLiteral("Auto-loaded car model: %1") : QStringLiteral("Loaded car model: %1"))
                 .arg(modelFileName), duration);
@@ -129,7 +129,6 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
             return;
         }
         carPreview_->clearModel();
-        updateCarUnwrapOverlay();
         if (headerMetadata_ != nullptr) {
             headerMetadata_->setTargetCarLabel(targetCarLabel());
         }

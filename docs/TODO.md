@@ -1,5 +1,4 @@
 Small changes:
-    -Anull UV cache on manual model change
     -Warn about bucket selection taking long time
     -Provide original path for wgs import
     -Startup dialogue for forza folder setup
@@ -8,7 +7,6 @@ Small changes:
     -Change small explorer line
     -Append xb360 shapes label
     -Enable 3d preview by default, stack with layers
-    -Fix UV stacking in group mode
     -Account for glyph size in Convection
     -Refactor compact fill algo to remove hardcoded shape ids
 

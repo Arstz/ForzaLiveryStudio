@@ -125,6 +125,10 @@ QTransform sectionProjectionTransform(int slot) {
     return transform;
 }
 
+QTransform sectionToCenteredAtlasTransform(const fls::LiverySide &side, int maskSlot) {
+    return liveryMaskToSectionTransform(side, maskSlot).inverted() * QTransform::fromScale(1.0, -1.0);
+}
+
 struct ProjectedLiverySection {
     fls::Project project;
     QRect clipRect;
@@ -1582,7 +1586,7 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
         }
         return;
     }
-    cancelCarLoad();
+    clearModel();
     carLoadTimer_.start();
     carLoadTimings_ = {};
     pendingCarKey_ = key;
@@ -1630,10 +1634,9 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
                     guard->carLoadTimings_.insert(QStringLiteral("path"), prepared ? prepared->loadedCarPath : QString());
                     std::vector<CarLoadCallback> callbacks = std::move(guard->carLoadCallbacks_);
                     guard->pendingCarKey_.clear();
-                    guard->modelLoadPending_ = false;
-                    if (!prepared) {
-                        guard->updateModelStatus();
-                        guard->schedulePartPreviewBake();
+                     guard->modelLoadPending_ = false;
+                     if (!prepared) {
+                         guard->updateModelStatus();
                         for (const CarLoadCallback &callback : callbacks) {
                             callback(false, error);
                         }
@@ -1667,6 +1670,7 @@ void CarPreviewWidget::loadCarAsync(const QString &path, CarLoadCallback callbac
                     guard->invalidateCachedLivery();
 
                     guard->updateModelStatus();
+                    Q_EMIT guard->unwrapOverlayChanged();
                     guard->update();
                     guard->carLoadTimings_.insert(QStringLiteral("gui_adopt_ms"), adoption.nsecsElapsed() / 1000000.0);
                     for (const CarLoadCallback &callback : callbacks) {
@@ -1814,24 +1818,14 @@ QImage CarPreviewWidget::renderThumbnail(const QSize &size, fls::Project *artwor
 void CarPreviewWidget::clearModel() {
     cancelCarLoad();
     loadedCarPath_.clear();
-    setLoadedCarGame({});
     loadedCarKey_.clear();
+    model_ = {};
     manufacturerColors_ = {};
     wheelPreview_.reset();
     wheelPreviewBakeState_.reset();
     invalidatePartPreviews();
     selectedLodIndex_ = 0;
-    selectedPartOptions_.clear();
     paintControls_.clear();
-    carRenderer_.setPartSelections(selectedPartOptions_);
-    if (!hasModel() && !carRenderer_.hasModel()) {
-        resetPartSelections();
-        updateCarColorControl();
-
-        updateModelStatus();
-        return;
-    }
-    model_ = fls::CarModel{};
     resetPartSelections();
     updateCarColorControl();
 
@@ -1843,26 +1837,38 @@ void CarPreviewWidget::clearModel() {
     modelFitPending_ = false;
     liveryMasksPending_ = false;
     invalidateCachedLivery();
-    if (carRenderer_.isInitialized()) {
+    if (carRenderer_.hasModel()) {
         makeCurrent();
         carRenderer_.clearModel();
         doneCurrent();
     }
     updateModelStatus();
+    setLoadedCarGame({});
+    Q_EMIT unwrapOverlayChanged();
     update();
 }
 
 CarUnwrapOverlay CarPreviewWidget::unwrapOverlay(int liverySectionSlot) const {
-    if (liverySectionSlot < 0) {
-        return carUnwrapOverlay_;
-    }
-    if (liverySectionSlot >= fls::kLiverySideCount) {
+    if (!hasModel() || liverySectionSlot >= fls::kLiverySideCount) {
         return {};
     }
 
     CarUnwrapOverlay overlay;
-    const int maskSlot = kLiverySectionMaskSlots[liverySectionSlot];
-    overlay.sides[maskSlot] = carUnwrapOverlay_.sides[maskSlot];
+    if (liverySectionSlot >= 0) {
+        const int maskSlot = kLiverySectionMaskSlots[liverySectionSlot];
+        overlay.sides[maskSlot] = carUnwrapOverlay_.sides[maskSlot];
+
+        return overlay;
+    }
+
+    for (int maskSlot = 0; maskSlot < fls::kLiverySideCount; ++maskSlot) {
+        const CarUnwrapSide &side = carUnwrapOverlay_.sides[maskSlot];
+        if (!side.valid()) {
+            continue;
+        }
+        const QTransform transform = sectionToCenteredAtlasTransform(liveryMasks_.sides[maskSlot], maskSlot);
+        overlay.sides[maskSlot] = {transform.map(side.path), transform.map(side.wireframe)};
+    }
 
     return overlay;
 }
@@ -1874,14 +1880,13 @@ std::optional<QTransform> CarPreviewWidget::liverySectionToAtlasTransform(int li
     }
     const int maskSlot = kLiverySectionMaskSlots[liverySectionSlot];
     const fls::LiverySide &side = liveryMasks_.sides[maskSlot];
-    const QTransform maskToAtlas(1.0, 0.0, 0.0, -1.0,
-                                 fls::kLiveryCanvasHalfWidth, fls::kLiveryCanvasHalfHeight);
 
     if (!side.valid || !side.mask.valid()) {
         return std::nullopt;
     }
 
-    return liveryMaskToSectionTransform(side, maskSlot).inverted() * maskToAtlas;
+    return sectionToCenteredAtlasTransform(side, maskSlot)
+        * QTransform::fromTranslate(fls::kLiveryCanvasHalfWidth, fls::kLiveryCanvasHalfHeight);
 }
 
 void CarPreviewWidget::setSectionWireframeVisible(bool visible) {
@@ -2350,7 +2355,7 @@ void CarPreviewWidget::paintGL() {
                 ? packedLiveryLayout(liveryMasks_, texSize)
                 : PackedLiveryLayout{};
             const QSize paintTextureSize = paintLayout.valid ? paintLayout.textureSize : texSize;
-            carRenderer_.setPaintTextureRegions(
+            carRenderer_.setPackedPaintRegions(
                 paintLayout.valid ? paintLayout.uvRegions : QVector<QVector4D>{});
             const bool fullRebuild = liveLiveryFullDirty_ || liveryTexture_ == 0
                 || projectedSectionCache_.isEmpty() || dirtySectionIds_.isEmpty();

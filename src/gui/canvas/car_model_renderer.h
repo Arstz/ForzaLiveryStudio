@@ -53,7 +53,7 @@ public:
     void setPartSelections(const QHash<int, int> &selections) { partSelections_ = selections; }
 
     void setLivery(const fls::CarModel &model, const fls::LiveryMaskSet &masks);
-    void setPaintTextureRegions(const QVector<QVector4D> &regions);
+    void setPackedPaintRegions(const QVector<QVector4D> &regions);
     void clearLivery();
 
     void setDebugMode(int mode) { debugMode_ = mode; }
@@ -193,8 +193,7 @@ private:
     QVector<QVector2D> sideEMin_;
     QVector<QVector2D> sideEMax_;
     QVector<QVector4D> sideRegion_;
-    QVector<QVector4D> defaultSidePaintRegion_;
-    QVector<QVector4D> sidePaintRegion_;
+    QVector<QVector4D> packedPaintRegions_;
     QVector<QVector3D> sideFacing_;
 
     int mvpLocation_ = -1;
@@ -210,6 +209,7 @@ private:
     int sideEMinLocation_ = -1;
     int sideEMaxLocation_ = -1;
     int sideRegionLocation_ = -1;
+    int packedPaintLayoutLocation_ = -1;
     int sidePaintRegionLocation_ = -1;
     int sideFacingLocation_ = -1;
     int debugModeLocation_ = -1;

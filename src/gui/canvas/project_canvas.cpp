@@ -119,6 +119,7 @@ void ProjectCanvas::setProject(fls::Project *project) {
     clearBucketPreview();
     flipCycle_.reset();
     project_ = project;
+    carUnwrapOverlay_.setOverlay({});
     invalidateContourLeewayCache();
     guidelines_.draggedOrientation = GuidelineOrientation::None;
     guidelines_.draggedIndex = -1;

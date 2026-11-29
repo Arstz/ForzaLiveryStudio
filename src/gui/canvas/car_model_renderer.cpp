@@ -184,6 +184,7 @@ uniform vec4 side_axis[11];
 uniform vec2 side_emin[11];
 uniform vec2 side_emax[11];
 uniform vec4 side_region[11];
+uniform bool packed_paint_layout;
 uniform vec4 side_paint_region[11];
 uniform vec3 side_facing[11];
 uniform int debug_mode;
@@ -350,6 +351,15 @@ float axisComponent(vec3 v, float axis)
 vec2 canvasToUv(vec2 c)
 {
     return vec2((c.x + 1024.0) / 2048.0, (512.0 - c.y) / 1024.0);
+}
+
+vec2 packedPaintUv(int side, vec2 sectionUv)
+{
+    if (side == 5 || side == 6 || side == 7) {
+        sectionUv = sectionUv.yx;
+    }
+    vec4 region = side_paint_region[side];
+    return vec2(mix(region.x, region.y, sectionUv.x), mix(region.z, region.w, sectionUv.y));
 }
 
 mat3 materialTangentFrame(vec3 normal, vec3 position, vec2 uv)
@@ -629,19 +639,13 @@ void main()
                 return;
             }
             vec2 paintUv = vec2(atlasUv.x, 1.0 - atlasUv.y);
-            if (coveredSide >= 0) {
+            if (packed_paint_layout && coveredSide >= 0) {
                 vec4 sourceRegion = side_region[coveredSide];
                 vec2 sourceStart = canvasToUv(vec2(sourceRegion.x, sourceRegion.z));
                 vec2 sourceEnd = canvasToUv(vec2(sourceRegion.y, sourceRegion.w));
                 vec2 sourceRange = sourceEnd - sourceStart;
                 if (abs(sourceRange.x) > 0.000001 && abs(sourceRange.y) > 0.000001) {
-                    vec2 sectionUv = (atlasUv - sourceStart) / sourceRange;
-                    if (coveredSide == 5 || coveredSide == 6 || coveredSide == 7) {
-                        sectionUv = sectionUv.yx;
-                    }
-                    vec4 paintRegion = side_paint_region[coveredSide];
-                    paintUv = vec2(mix(paintRegion.x, paintRegion.y, sectionUv.x),
-                                   mix(paintRegion.z, paintRegion.w, sectionUv.y));
+                    paintUv = packedPaintUv(coveredSide, (atlasUv - sourceStart) / sourceRange);
                 }
             }
             if (debug_mode == 1 && coveredSide >= 0) {
@@ -693,13 +697,7 @@ void main()
             if (coverage <= 0.5) {
                 continue;
             }
-            vec4 paintRegion = side_paint_region[s];
-            vec2 sectionUv = nrm;
-            if (s == 5 || s == 6 || s == 7) {
-                sectionUv = sectionUv.yx;
-            }
-            vec2 paintUv = vec2(mix(paintRegion.x, paintRegion.y, sectionUv.x),
-                                mix(paintRegion.z, paintRegion.w, sectionUv.y));
+            vec2 paintUv = packed_paint_layout ? packedPaintUv(s, nrm) : vec2(maskUv.x, 1.0 - maskUv.y);
             if (facing >= bestScore) {
                 bestScore = facing;
                 bestCoverage = coverage;
@@ -1254,6 +1252,7 @@ void CarModelRenderer::initialize() {
     sideEMinLocation_ = program_.uniformLocation("side_emin");
     sideEMaxLocation_ = program_.uniformLocation("side_emax");
     sideRegionLocation_ = program_.uniformLocation("side_region");
+    packedPaintLayoutLocation_ = program_.uniformLocation("packed_paint_layout");
     sidePaintRegionLocation_ = program_.uniformLocation("side_paint_region");
     sideFacingLocation_ = program_.uniformLocation("side_facing");
     debugModeLocation_ = program_.uniformLocation("debug_mode");
@@ -1363,6 +1362,7 @@ void CarModelRenderer::release() {
     sideEMinLocation_ = -1;
     sideEMaxLocation_ = -1;
     sideRegionLocation_ = -1;
+    packedPaintLayoutLocation_ = -1;
     sidePaintRegionLocation_ = -1;
     sideFacingLocation_ = -1;
     debugModeLocation_ = -1;
@@ -1455,8 +1455,7 @@ void CarModelRenderer::clearLivery() {
     sideEMin_.clear();
     sideEMax_.clear();
     sideRegion_.clear();
-    defaultSidePaintRegion_.clear();
-    sidePaintRegion_.clear();
+    packedPaintRegions_.clear();
     sideFacing_.clear();
 }
 
@@ -2997,7 +2996,6 @@ void CarModelRenderer::setLivery(const fls::CarModel &model, const fls::LiveryMa
     sideEMin_.reserve(kLiverySideCount);
     sideEMax_.reserve(kLiverySideCount);
     sideRegion_.reserve(kLiverySideCount);
-    defaultSidePaintRegion_.reserve(kLiverySideCount);
     sideFacing_.reserve(kLiverySideCount);
     for (int s = 0; s < kLiverySideCount; ++s) {
         const fls::LiverySide &side = masks.sides[s];
@@ -3023,21 +3021,14 @@ void CarModelRenderer::setLivery(const fls::CarModel &model, const fls::LiveryMa
         sideEMax_.append(projection.maximum[s]);
 
         sideRegion_.append(QVector4D(side.left, side.right, side.top, side.bottom));
-        defaultSidePaintRegion_.append(QVector4D(
-            (side.left + 1024.0f) / 2048.0f,
-            (side.right + 1024.0f) / 2048.0f,
-            (512.0f - side.top) / 1024.0f,
-            (512.0f - side.bottom) / 1024.0f));
-
         sideFacing_.append(kFacing[kMaskSlotGeometrySides[s]]);
     }
-    sidePaintRegion_ = defaultSidePaintRegion_;
     fns->glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
     sideCount_ = kLiverySideCount;
 }
 
-void CarModelRenderer::setPaintTextureRegions(const QVector<QVector4D> &regions) {
-    sidePaintRegion_ = regions.size() == sideCount_ ? regions : defaultSidePaintRegion_;
+void CarModelRenderer::setPackedPaintRegions(const QVector<QVector4D> &regions) {
+    packedPaintRegions_ = regions.size() == sideCount_ ? regions : QVector<QVector4D>{};
 }
 
 void CarModelRenderer::uploadModel(const fls::CarModel &model, int lodIndex,
@@ -3837,8 +3828,12 @@ void CarModelRenderer::render(
         program_.setUniformValueArray(sideEMinLocation_, sideEMin_.constData(), sideEMin_.size());
         program_.setUniformValueArray(sideEMaxLocation_, sideEMax_.constData(), sideEMax_.size());
         program_.setUniformValueArray(sideRegionLocation_, sideRegion_.constData(), sideRegion_.size());
-        program_.setUniformValueArray(
-            sidePaintRegionLocation_, sidePaintRegion_.constData(), sidePaintRegion_.size());
+        const bool packedPaintLayout = !packedPaintRegions_.isEmpty();
+        program_.setUniformValue(packedPaintLayoutLocation_, packedPaintLayout);
+        if (packedPaintLayout) {
+            program_.setUniformValueArray(
+                sidePaintRegionLocation_, packedPaintRegions_.constData(), packedPaintRegions_.size());
+        }
         program_.setUniformValueArray(sideFacingLocation_, sideFacing_.constData(), sideFacing_.size());
         functions->glActiveTexture(GL_TEXTURE0);
     }
