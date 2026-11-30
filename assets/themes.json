@@ -1,7 +1,7 @@
 [
   {
     "id": "mahogany-dark",
-    "name": "Mahogany Dark",
+    "name": "Mahogany",
     "dark": true,
     "colors": {
       "main": "#241f1b",
@@ -41,7 +41,7 @@
   },
   {
     "id": "mahogany-light",
-    "name": "Mahogany Light",
+    "name": "Peach",
     "dark": false,
     "colors": {
       "main": "#ffe4c9",

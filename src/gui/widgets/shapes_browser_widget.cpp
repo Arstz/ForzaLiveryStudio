@@ -22,6 +22,7 @@ constexpr const char *kFavouritesSettingsKey = "shapes/favourites";
 constexpr const char *kCustomGroupsSettingsKey = "shapes/customGroups";
 const QSize kTileSize(132, 132);
 const QSize kPreviewSize(86, 86);
+constexpr int kBrowserMargin = 6;
 constexpr int kTileSpacing = kUiSpacing;
 constexpr double kDefaultCategoryWidthFraction = 0.07;
 
@@ -986,8 +987,8 @@ ShapesBrowserWidget::ShapesBrowserWidget(QWidget *parent)
     customGroups_ = loadCustomGroups();
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(6);
+    layout->setContentsMargins(kBrowserMargin, kBrowserMargin, kBrowserMargin, kBrowserMargin);
+    layout->setSpacing(kUiSpacing);
 
     search_ = new QLineEdit(this);
     search_->setPlaceholderText(QStringLiteral("Filter..."));
@@ -1001,8 +1002,9 @@ ShapesBrowserWidget::ShapesBrowserWidget(QWidget *parent)
     auto *categoryPane = new QWidget(splitter_);
     auto *categoryLayout = new QVBoxLayout(categoryPane);
     categoryLayout->setContentsMargins(0, 0, 0, 0);
-    categoryLayout->setSpacing(6);
+    categoryLayout->setSpacing(kUiSpacing);
     categoriesList_ = new QListWidget(categoryPane);
+    categoriesList_->setObjectName(QStringLiteral("ShapeCategories"));
     categoriesList_->setProperty("uiMainSurface", true);
     categoriesList_->setProperty("uiDividedItems", true);
     categoriesList_->setMinimumWidth(150);
@@ -1011,7 +1013,11 @@ ShapesBrowserWidget::ShapesBrowserWidget(QWidget *parent)
     addSelection_->setText(QStringLiteral("Add current selection"));
     addSelection_->setToolButtonStyle(Qt::ToolButtonTextOnly);
     addSelection_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    categoryLayout->addWidget(addSelection_);
+    auto *buttonRow = new QHBoxLayout;
+    buttonRow->setSpacing(0);
+    buttonRow->addWidget(addSelection_);
+    buttonRow->addSpacing(kBrowserMargin);
+    categoryLayout->addLayout(buttonRow);
     splitter_->addWidget(categoryPane);
     splitter_->setCollapsible(0, false);
 

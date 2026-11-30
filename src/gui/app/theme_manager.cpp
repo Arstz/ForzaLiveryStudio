@@ -613,6 +613,10 @@ QString themeStyleSheet(UiTheme theme) {
         QAbstractItemView[uiDividedItems="true"]::item:focus {
             border-radius: 0; border-bottom: 1px solid @surfaceSeparator;
         }
+        QAbstractItemView#LiverySectionBar::item:selected:focus,
+        QAbstractItemView#ShapeCategories::item:selected:focus {
+            border-color: transparent; border-bottom-color: @surfaceSeparator;
+        }
         QHeaderView::section {
             color: @text; background: @main; border: none;
             border-bottom: 1px solid @surfaceSeparator; padding: 5px 6px; font-weight: 600;
@@ -920,7 +924,7 @@ const QVector<UiThemeDefinition> &uiThemes() {
         if (std::none_of(result.cbegin(), result.cend(), [](const auto &definition) {
                 return definition.id == kDefaultUiTheme;
             })) {
-            result.prepend({kDefaultUiTheme, QStringLiteral("Mahogany Dark"), {}, true});
+            result.prepend({kDefaultUiTheme, QStringLiteral("Mahogany"), {}, true});
         }
 
         return result;

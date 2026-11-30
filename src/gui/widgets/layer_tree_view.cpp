@@ -122,7 +122,7 @@ void LayerTreeView::drawRow(QPainter *painter, const QStyleOptionViewItem &optio
     painter->setPen(QPen(colors.separator, kUiControlBorderWidth));
     painter->drawLine(rowRect.topLeft(), rowRect.topRight());
     painter->drawLine(QPoint(rowRect.left(), rowRect.bottom() + 1), QPoint(rowRect.right(), rowRect.bottom() + 1));
-    if (focused && !hovered) {
+    if (focused && !hovered && !selected) {
         painter->setPen(QPen(colors.focus, kUiControlBorderWidth));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(rowRect.adjusted(0, 0, -1, -1));
