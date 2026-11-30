@@ -7,6 +7,7 @@
 #include "header_codec.h"
 #include "image_io.h"
 #include "livery_codec.h"
+#include "recent_folders_combo_box.h"
 #include "theme_manager.h"
 #include "wgs_save_reader.h"
 #include "xbox360_crypto.h"
@@ -43,8 +44,6 @@ constexpr int kFolderGridIconExtent = 64;
 constexpr int kThumbnailCacheWidth = 512;
 constexpr int kAssetRowHeight = 104;
 constexpr int kFolderRowPadding = 12;
-constexpr int kMaximumRecentFolders = 10;
-constexpr int kRecentFoldersCharacterCount = 14;
 constexpr bool kShowGenericForzaFoldersDefault = true;
 
 enum class AssetKind {
@@ -602,13 +601,7 @@ public:
                              QDir::toNativeSeparators(drive.absoluteFilePath()),
                              drive.absoluteFilePath());
         }
-        recentFolders_ = new QComboBox(this);
-        recentFolders_->setPlaceholderText(QStringLiteral("Recent folders"));
-        recentFolders_->setToolTip(QStringLiteral("Recently visited folders"));
-        recentFolders_->setMaxVisibleItems(kMaximumRecentFolders);
-        recentFolders_->setMinimumContentsLength(kRecentFoldersCharacterCount);
-        recentFolders_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        recentFolders_->setSizePolicy(QSizePolicy::Fixed, recentFolders_->sizePolicy().verticalPolicy());
+        recentFolders_ = new RecentFoldersComboBox(QStringLiteral("import/sourceBrowserRecentFolders"), this);
         pathEdit_ = new QLineEdit(this);
         pathEdit_->setClearButtonEnabled(true);
         navigation->addWidget(backButton_);
@@ -853,43 +846,6 @@ private:
                 : folderIconExtent + kFolderRowPadding));
     }
 
-    void rememberRecentFolder() {
-        QSettings settings;
-        const QString settingsKey = QStringLiteral("import/sourceBrowserRecentFolders");
-        const QStringList savedFolders = settings.value(settingsKey).toStringList();
-        QStringList folders{currentDirectory_};
-        const QIcon folderIcon = style()->standardIcon(QStyle::SP_DirIcon);
-        const QSignalBlocker blocker(recentFolders_);
-
-        for (const QString &path : savedFolders) {
-            if (folders.size() >= kMaximumRecentFolders) {
-                break;
-            }
-            if (path.isEmpty()) {
-                continue;
-            }
-            const QString directory = QDir::cleanPath(
-                QFileInfo(path).absoluteFilePath());
-            const bool duplicate = std::any_of(
-                folders.cbegin(), folders.cend(), [&directory](const QString &folder) {
-                    return QDir(folder) == QDir(directory);
-                });
-            if (!duplicate) {
-                folders.push_back(directory);
-            }
-        }
-        settings.setValue(settingsKey, folders);
-        recentFolders_->clear();
-        for (const QString &directory : folders) {
-            const QString label = QDir::toNativeSeparators(directory);
-
-            recentFolders_->addItem(folderIcon, label, directory);
-            recentFolders_->setItemData(
-                recentFolders_->count() - 1, label, Qt::ToolTipRole);
-        }
-        recentFolders_->setCurrentIndex(-1);
-    }
-
     void navigate(const QString &path, bool recordHistory = true) {
         const QFileInfo info(path);
         if (!info.isDir()) {
@@ -897,7 +853,7 @@ private:
         }
         currentDirectory_ = QDir::cleanPath(info.absoluteFilePath());
         QSettings().setValue(QStringLiteral("import/sourceBrowserDirectory"), currentDirectory_);
-        rememberRecentFolder();
+        recentFolders_->rememberFolder(currentDirectory_);
         if (recordHistory) {
             while (history_.size() > historyIndex_ + 1) {
                 history_.removeLast();
@@ -1215,7 +1171,7 @@ private:
     QToolButton *backButton_ = nullptr;
     QToolButton *upButton_ = nullptr;
     QComboBox *drives_ = nullptr;
-    QComboBox *recentFolders_ = nullptr;
+    RecentFoldersComboBox *recentFolders_ = nullptr;
     QLineEdit *pathEdit_ = nullptr;
     QLineEdit *searchEdit_ = nullptr;
     QComboBox *typeFilter_ = nullptr;

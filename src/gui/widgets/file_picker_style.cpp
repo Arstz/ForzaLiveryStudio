@@ -3,21 +3,28 @@
 #include "browser_scroll.h"
 #include "browser_tile_palette.h"
 #include "gui_assets.h"
+#include "recent_folders_combo_box.h"
 
 #include <QCache>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QEvent>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFileSystemModel>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 
 #include <algorithm>
@@ -172,7 +179,94 @@ private:
     int columns_;
 };
 
+class FilePickerPathEdit final : public QLineEdit {
+public:
+    FilePickerPathEdit(QFileDialog &dialog, QWidget *parent)
+        : QLineEdit(parent), dialog_(dialog) {
+        setClearButtonEnabled(true);
+    }
+
+    void navigateTo(const QString &path) {
+        const QDir previousDirectory = dialog_.directory();
+        const QFileInfo folder(previousDirectory, path);
+
+        if (path.isEmpty() || !folder.isDir()) {
+            QToolTip::showText(mapToGlobal(rect().bottomLeft()), QStringLiteral("Folder not found."), this, rect());
+            return;
+        }
+        QToolTip::hideText();
+        dialog_.setDirectory(folder.absoluteFilePath());
+        const QDir currentDirectory = dialog_.directory();
+        setText(QDir::toNativeSeparators(currentDirectory.absolutePath()));
+        if (dialog_.fileMode() == QFileDialog::Directory && currentDirectory != previousDirectory) {
+            if (auto *name = dialog_.findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
+                name->clear();
+            }
+        }
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            event->accept();
+            navigateTo(QDir::fromNativeSeparators(text().trimmed()));
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+
+private:
+    QFileDialog &dialog_;
+};
+
+void styleFolderNavigation(QFileDialog &dialog) {
+    auto *location = dialog.findChild<QComboBox *>(QStringLiteral("lookInCombo"));
+    auto *model = dialog.findChild<QFileSystemModel *>();
+    if (location == nullptr || model == nullptr || dialog.layout() == nullptr) {
+        return;
+    }
+    auto *fields = new QWidget(&dialog);
+    QLayoutItem *oldLocation = dialog.layout()->replaceWidget(location, fields);
+    if (oldLocation == nullptr) {
+        delete fields;
+        return;
+    }
+    delete oldLocation;
+    location->hide();
+
+    auto *layout = new QHBoxLayout(fields);
+    auto *recentFolders = new RecentFoldersComboBox(QStringLiteral("filePicker/recentFolders"), fields);
+    auto *path = new FilePickerPathEdit(dialog, fields);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(kUiSpacing);
+    layout->addWidget(recentFolders);
+    layout->addWidget(path, 1);
+    recentFolders->setObjectName(QStringLiteral("filePickerRecentFolders"));
+    path->setObjectName(QStringLiteral("filePickerPath"));
+    if (auto *label = dialog.findChild<QLabel *>(QStringLiteral("lookInLabel"))) {
+        label->setBuddy(path);
+    }
+    QWidget::setTabOrder(location, recentFolders);
+    QWidget::setTabOrder(recentFolders, path);
+
+    const auto updateDirectory = [model, recentFolders, path]() {
+        const QString directory = model->rootPath();
+
+        path->setText(QDir::toNativeSeparators(directory));
+        recentFolders->rememberFolder(directory);
+    };
+    QObject::connect(model, &QFileSystemModel::rootPathChanged, path, updateDirectory);
+    QObject::connect(recentFolders, &QComboBox::activated, path, [recentFolders, path](int index) {
+        const QString directory = recentFolders->itemData(index).toString();
+
+        recentFolders->setCurrentIndex(-1);
+        path->navigateTo(directory);
+    });
+    updateDirectory();
+}
+
 void styleNavigation(QFileDialog &dialog) {
+    styleFolderNavigation(dialog);
     const auto labelButton = [&](const QString &name, const QString &label) {
         if (auto *button = dialog.findChild<QToolButton *>(name)) {
             button->setText(label);

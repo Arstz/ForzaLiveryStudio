@@ -10,6 +10,7 @@ namespace fls::detail {
 
 inline constexpr char kXbox360LiveryMagic[] = "crlv";
 inline constexpr char kXbox360GroupMagic[] = "lvyg";
+inline constexpr int kMotorsport2GroupHeaderSize = 32;
 
 struct Xbox360Livery {
     QVector<LiverySection> sections;

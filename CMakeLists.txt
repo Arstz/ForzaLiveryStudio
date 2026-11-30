@@ -375,6 +375,8 @@ qt_add_library(fls_editor_ui STATIC
     src/gui/widgets/browser_scroll.cpp
     src/gui/widgets/browser_scroll.h
     src/gui/widgets/browser_tile_palette.h
+    src/gui/widgets/recent_folders_combo_box.cpp
+    src/gui/widgets/recent_folders_combo_box.h
     src/gui/widgets/paint_color_popup.cpp
     src/gui/widgets/paint_color_popup.h
     src/gui/widgets/clipboard_buffer_widget.cpp

@@ -430,13 +430,17 @@ void applyMotorsport2Metadata(Project &project, const QString &creatorName = {})
 Project newImportProject(const QString &name, const QByteArray &payload,
                          const QByteArray &header) {
     Project project;
+    const bool motorsport2 = detail::isMotorsport2Group(payload);
+
     project.name = name;
-    if (!payload.startsWith(detail::kXbox360GroupMagic)) {
+    if (motorsport2) {
+        project.sourceDecPrefix = payload.left(detail::kMotorsport2GroupHeaderSize);
+    } else if (!payload.startsWith(detail::kXbox360GroupMagic)) {
         project.sourceDecPrefix = payload.left(0x1d);
     }
     project.sourceHeader = header;
     applyImportedHeaderMetadata(project);
-    if (detail::isMotorsport2Group(payload)) {
+    if (motorsport2) {
         applyMotorsport2Metadata(project);
     }
 

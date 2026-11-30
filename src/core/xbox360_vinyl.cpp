@@ -15,6 +15,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace fls::detail {
@@ -45,16 +46,21 @@ constexpr quint32 kMotorsport2Version = 7;
 constexpr int kTagSize = 4;
 constexpr int kMotorsport2ContainerHeaderSize = 8;
 constexpr int kMotorsport2ShapeSize = 22;
+constexpr int kMotorsport2GroupCountOffset = kTagSize + sizeof(quint32);
+constexpr int kMotorsport2GroupPlacementOffset = kMotorsport2GroupCountOffset + 2 * sizeof(quint32);
+static_assert(kMotorsport2GroupPlacementOffset + 4 * sizeof(float) == kMotorsport2GroupHeaderSize);
 constexpr int kMotorsport2PaintColorOffset = 2;
 constexpr int kMotorsport2PaintSize = kPaintRecordCount * kPaintRecordSize;
 constexpr int kMotorsport2LiveryFooterSize = 1 + kProfileIdSize;
-constexpr int kMotorsport2GroupFooterSize = 6;
+constexpr int kMotorsport2GroupFooterSize = 10;
 constexpr int kMotorsport2MinimumLiverySize = kTagSize + sizeof(quint32)
     + kBodyLiverySectionCount * sizeof(quint16) + kMotorsport2PaintSize + kMotorsport2LiveryFooterSize;
 constexpr int kMotorsport2MaximumLiverySize = kMotorsport2MinimumLiverySize
     + kBodyLiverySectionCount * std::numeric_limits<quint16>::max() * kMotorsport2ShapeSize;
 constexpr int kMotorsport2BumperLimit = 500;
-constexpr double kMotorsport2SkewUnits = 100.0;
+constexpr double kMotorsport2RotationStep = 360.0 / std::numeric_limits<quint16>::max();
+constexpr double kMotorsport2PositionStep = 1024.0 / std::numeric_limits<qint16>::max();
+constexpr double kMotorsport2SkewStep = 25.0 / std::numeric_limits<qint16>::max();
 
 enum class ChildBlockKind { Group, Section };
 enum class VinylFormat { Motorsport2, Counted };
@@ -98,12 +104,12 @@ VinylShape readShape(BinaryCursor &cursor, VinylFormat format) {
     VinylShape shape;
     shape.absPos = cursor.position();
     shape.shapeId = cursor.u16();
-    shape.rotation = compact ? readSignedShort(cursor) : cursor.f32();
-    shape.posX = compact ? readSignedShort(cursor) : cursor.f32();
-    shape.posY = compact ? readSignedShort(cursor) : cursor.f32();
+    shape.rotation = compact ? cursor.u16() * kMotorsport2RotationStep : cursor.f32();
+    shape.posX = compact ? readSignedShort(cursor) * kMotorsport2PositionStep : cursor.f32();
+    shape.posY = compact ? readSignedShort(cursor) * kMotorsport2PositionStep : cursor.f32();
     shape.scaleX = cursor.f32();
     shape.scaleY = cursor.f32();
-    shape.skew = compact ? readSignedShort(cursor) / kMotorsport2SkewUnits : cursor.f32();
+    shape.skew = compact ? readSignedShort(cursor) * kMotorsport2SkewStep : cursor.f32();
     shape.color = colorFromArgb(cursor.u32());
     if (!std::isfinite(shape.rotation) || !std::isfinite(shape.posX) || !std::isfinite(shape.posY)
         || !std::isfinite(shape.scaleX) || !std::isfinite(shape.scaleY) || !std::isfinite(shape.skew)) {
@@ -250,29 +256,54 @@ void appendShapeFloat(QByteArray &bytes, double value) {
     appendBeFloat(bytes, encoded);
 }
 
-void appendMotorsport2Scalar(QByteArray &bytes, double value) {
-    const double rounded = std::round(value);
-    if (!std::isfinite(rounded) || rounded < std::numeric_limits<qint16>::min()
-        || rounded > std::numeric_limits<qint16>::max()) {
+bool fitsMotorsport2Scalar(double rounded) {
+    return rounded >= std::numeric_limits<qint16>::min()
+        && rounded <= std::numeric_limits<qint16>::max();
+}
+
+void appendMotorsport2Scalar(QByteArray &bytes, double value, double step) {
+    const double rounded = std::round(value / step);
+    if (!fitsMotorsport2Scalar(rounded)) {
         throw std::runtime_error("artwork placement is outside the FM2 vinyl range");
     }
     appendBeU16(bytes, std::bit_cast<quint16>(static_cast<qint16>(rounded)));
 }
 
+quint16 quantizeMotorsport2Rotation(VinylShapePlacement &placement) {
+    const auto encoded = static_cast<quint16>(std::round(placement.rotation / kMotorsport2RotationStep));
+    const double rounded = encoded * kMotorsport2RotationStep;
+    const double residual = (placement.rotation - rounded) * std::numbers::pi / 180.0;
+    const double cosine = std::cos(residual);
+    const double sine = std::sin(residual);
+    const double scaleYFactor = cosine + sine * placement.skew;
+
+    if (scaleYFactor <= 0.0) return encoded;
+
+    // Carry the residual turn in the second axis to keep the artwork aligned on the vinyl grid.
+    const double skew = (cosine * placement.skew - sine) / scaleYFactor;
+    if (fitsMotorsport2Scalar(std::round(skew / kMotorsport2SkewStep))) {
+        placement.scaleX *= cosine;
+        placement.scaleY *= scaleYFactor;
+        placement.skew = skew;
+    }
+
+    return encoded;
+}
+
 void appendShape(QByteArray &bytes, const scene::Shape &shape, const Matrix3 &adjustment,
-                 VinylFormat format) {
-    const VinylShapePlacement placement = vinylShapePlacement(shape, adjustment);
+                  VinylFormat format) {
+    VinylShapePlacement placement = vinylShapePlacement(shape, adjustment);
     if (placement.shapeId == 0) {
         throw std::runtime_error("an artwork layer has no Xbox 360 vinyl ID");
     }
     appendBeU16(bytes, placement.shapeId);
     if (format == VinylFormat::Motorsport2) {
-        appendMotorsport2Scalar(bytes, placement.rotation);
-        appendMotorsport2Scalar(bytes, placement.x);
-        appendMotorsport2Scalar(bytes, placement.y);
+        appendBeU16(bytes, quantizeMotorsport2Rotation(placement));
+        appendMotorsport2Scalar(bytes, placement.x, kMotorsport2PositionStep);
+        appendMotorsport2Scalar(bytes, placement.y, kMotorsport2PositionStep);
         appendShapeFloat(bytes, placement.scaleX);
         appendShapeFloat(bytes, placement.scaleY);
-        appendMotorsport2Scalar(bytes, placement.skew * kMotorsport2SkewUnits);
+        appendMotorsport2Scalar(bytes, placement.skew, kMotorsport2SkewStep);
     } else {
         for (const double value : {placement.rotation, placement.x, placement.y,
                                    placement.scaleX, placement.scaleY, placement.skew}) {
@@ -294,13 +325,28 @@ struct EncodedChildren {
     int shapes = 0;
 };
 
+void appendMotorsport2Artwork(EncodedChildren &encoded, const scene::Group *group, const Matrix3 &adjustment) {
+    if (!group || !group->visible || (group->flags & kGroupMaskFlag) != 0) return;
+
+    for (const auto &child : group->children) {
+        if (!child->visible) continue;
+        if (child->kind() == scene::LayerKind::Group) {
+            appendMotorsport2Artwork(encoded, static_cast<const scene::Group *>(child.get()), adjustment);
+        } else if (child->kind() == scene::LayerKind::Shape) {
+            const auto &shape = static_cast<const scene::Shape &>(*child);
+            if (shape.mask) continue;
+            appendShape(encoded.bytes, shape, adjustment, VinylFormat::Motorsport2);
+            ++encoded.shapes;
+        }
+    }
+}
+
 EncodedChildren encodeChildren(const scene::Group *group, const Matrix3 &adjustment,
-                               ChildBlockKind kind, VinylFormat format, int depth = 0) {
+                                ChildBlockKind kind, int depth = 0) {
     QByteArray bitmap;
     QByteArray body;
     EncodedChildren encoded;
     quint32 count = 0;
-    const bool flat = format == VinylFormat::Motorsport2;
     if (depth >= kMaximumGroupDepth) {
         throw std::runtime_error("Xbox 360 vinyl group nesting is too deep");
     }
@@ -312,13 +358,11 @@ EncodedChildren encodeChildren(const scene::Group *group, const Matrix3 &adjustm
             const bool nested = child->kind() == scene::LayerKind::Group;
             if (nested) {
                 const auto children = encodeChildren(static_cast<const scene::Group *>(child.get()),
-                    adjustment, ChildBlockKind::Group, format, depth + 1);
+                    adjustment, ChildBlockKind::Group, depth + 1);
                 if (children.shapes == 0) {
                     continue;
                 }
-                if (!flat) {
-                    appendPlacement(body);
-                }
+                appendPlacement(body);
                 body.append(children.bytes);
                 encoded.shapes += children.shapes;
             } else if (child->kind() == scene::LayerKind::Shape) {
@@ -326,12 +370,9 @@ EncodedChildren encodeChildren(const scene::Group *group, const Matrix3 &adjustm
                 if (shape.mask) {
                     continue;
                 }
-                appendShape(body, shape, adjustment, format);
+                appendShape(body, shape, adjustment, VinylFormat::Counted);
                 ++encoded.shapes;
             } else {
-                continue;
-            }
-            if (flat) {
                 continue;
             }
             if (count % 8 == 0) {
@@ -342,9 +383,6 @@ EncodedChildren encodeChildren(const scene::Group *group, const Matrix3 &adjustm
             }
             ++count;
         }
-    }
-    if (flat) {
-        return {std::move(body), encoded.shapes};
     }
     if (kind == ChildBlockKind::Section) {
         appendBeU32(encoded.bytes, count);
@@ -473,14 +511,45 @@ QByteArray encodeMotorsport2Livery(const Project &project, const QByteArray &cre
     }
     appendBeU32(payload, kMotorsport2Version);
     for (int slot = 0; slot < kBodyLiverySectionCount; ++slot) {
-        const auto section = encodeChildren(sections[slot], invertAffine(liverySectionCanvasTransform(slot)),
-                                            ChildBlockKind::Section, VinylFormat::Motorsport2);
+        EncodedChildren section;
+        appendMotorsport2Artwork(section, sections[slot], invertAffine(liverySectionCanvasTransform(slot)));
         validateSectionCount(slot, section.shapes, VinylFormat::Motorsport2);
         appendBeU16(payload, static_cast<quint16>(section.shapes));
         payload.append(section.bytes);
     }
     payload.append(exportPaint(project, sourcePaint, VinylFormat::Motorsport2));
     payload.append(footer);
+
+    return payload;
+}
+
+QByteArray encodeMotorsport2Group(const Project &project) {
+    const QByteArray &source = project.sourceDecPrefix;
+    QByteArray payload;
+    Matrix3 adjustment;
+    if (isMotorsport2Group(source) && source.size() == kMotorsport2GroupHeaderSize) {
+        BinaryCursor cursor = vinylCursor(source);
+        VinylGroup placement;
+        cursor.skip(kMotorsport2GroupPlacementOffset);
+        readPlacement(cursor, placement);
+        constexpr double kMinimumInvertibleScale = 1e-6;
+        if (std::abs(placement.sx) >= kMinimumInvertibleScale) {
+            adjustment = invertAffine(vinylGroupMatrix(placement));
+            payload = source;
+        }
+    }
+    if (payload.isEmpty()) {
+        payload = QByteArray(kXbox360GroupMagic);
+        appendBeU32(payload, kMotorsport2Version);
+        appendBeU32(payload, 0);
+        appendBeU32(payload, 0);
+        appendPlacement(payload);
+    }
+    EncodedChildren artwork;
+    appendMotorsport2Artwork(artwork, project.root.get(), adjustment);
+    qToBigEndian(static_cast<quint32>(artwork.shapes), payload.data() + kMotorsport2GroupCountOffset);
+    payload.append(artwork.bytes);
+    payload.append(QByteArray(kMotorsport2GroupFooterSize, '\0'));
 
     return payload;
 }
@@ -522,7 +591,7 @@ QByteArray encodeLivery(const Project &project, const QByteArray &creator) {
             }
         }
         const auto section = encodeChildren(sections[slot], invertAffine(liverySectionCanvasTransform(slot)),
-                                            ChildBlockKind::Section, VinylFormat::Counted);
+                                             ChildBlockKind::Section);
         validateSectionCount(slot, section.shapes, VinylFormat::Counted);
         artwork.append(section.bytes);
         appendBeU32(counters, section.shapes);
@@ -684,9 +753,9 @@ VinylGroup readXbox360Group(const QByteArray &bytes) {
     readPlacement(cursor, root);
     if (compact) {
         readMotorsport2Shapes(cursor, root, count, bytes.size());
-    } else {
-        readChildren(bytes, cursor, root, ChildBlockKind::Group);
+        return root;
     }
+    readChildren(bytes, cursor, root, ChildBlockKind::Group);
     const int paddingSize = bytes.size() - cursor.position();
     if (paddingSize >= 16) {
         throw std::runtime_error("Xbox 360 vinyl group has unexpected trailing data");
@@ -708,19 +777,15 @@ QByteArray encodeXbox360Vinyl(const Project &project, ExportGameVersion game, co
 
         return compact ? encodeMotorsport2Livery(project, creator) : encodeLivery(project, creator);
     }
-    QByteArray group(kXbox360GroupMagic);
-    const auto children = encodeChildren(project.root.get(), Matrix3{}, ChildBlockKind::Group,
-                                         compact ? VinylFormat::Motorsport2 : VinylFormat::Counted);
-    appendBeU32(group, compact ? kMotorsport2Version : kGroupVersion);
     if (compact) {
-        appendBeU32(group, static_cast<quint32>(children.shapes));
+        return encodeMotorsport2Group(project);
     }
+    QByteArray group(kXbox360GroupMagic);
+    const auto children = encodeChildren(project.root.get(), Matrix3{}, ChildBlockKind::Group);
+    appendBeU32(group, kGroupVersion);
     appendBeU32(group, 0);
     appendPlacement(group);
     group.append(children.bytes);
-    if (compact) {
-        group.append(QByteArray(kMotorsport2GroupFooterSize, '\0'));
-    }
 
     return group;
 }

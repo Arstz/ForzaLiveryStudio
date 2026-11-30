@@ -1,6 +1,5 @@
 Small changes:
     -Startup dialogue for forza folder setup
-    -Change small explorer line
     -Account for glyph size in Convection
     -Refactor compact fill algo to remove hardcoded shape ids
 

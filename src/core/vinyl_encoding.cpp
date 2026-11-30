@@ -3,6 +3,7 @@
 #include "binary_io.h"
 #include "layer.h"
 #include "matrix_math.h"
+#include "xbox360_vinyl.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -92,15 +93,16 @@ void appendVinylShapeRecord(QByteArray &out, const VinylShapePlacement &shape,
 }
 
 QByteArray standaloneVinylPrefix(const QByteArray &sourcePrefix,
-                                 std::optional<quint8> generation) {
-    QByteArray prefix = sourcePrefix.isEmpty() ? QByteArray(kPrefixBytes, '\0')
-                                              : sourcePrefix.left(kPrefixBytes);
+                                  std::optional<quint8> generation) {
+    const bool useSourcePrefix = !sourcePrefix.isEmpty() && !isMotorsport2Group(sourcePrefix);
+    QByteArray prefix = useSourcePrefix ? sourcePrefix.left(kPrefixBytes)
+                                        : QByteArray(kPrefixBytes, '\0');
     QByteArray transform;
 
     if (prefix.size() < kPrefixBytes) {
         throw std::runtime_error("source decompressed prefix is shorter than 0x1d bytes");
     }
-    if (sourcePrefix.isEmpty()) {
+    if (!useSourcePrefix) {
         prefix.replace(0, 4, QByteArrayLiteral("gyvl"));
         prefix[4] = '\x01';
         prefix[kGenerationOffset] = '\x03';

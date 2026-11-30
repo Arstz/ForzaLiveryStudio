@@ -1,8 +1,10 @@
+#include "file_picker_style.h"
 #include "main_window.h"
 #include "theme_manager.h"
 
 #include <QApplication>
 #include <QEventLoop>
+#include <QFileDialog>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
@@ -32,6 +34,54 @@ void enter(QWidget *widget) {
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, {});
     QApplication::sendEvent(widget, &release);
     QApplication::processEvents();
+}
+
+void verifyFilePickerPath() {
+    QTemporaryDir temporary;
+    const QDir root(temporary.path());
+    const QString folderName = QStringLiteral("Target folder");
+    const QString filename = QStringLiteral("project.3so");
+    require(temporary.isValid() && root.mkdir(folderName), "Could not create file picker folders");
+
+    QFileDialog dialog;
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDirectory(root.absolutePath());
+    dialog.selectFile(filename);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    dialog.show();
+    gui::styleFilePicker(dialog);
+    QApplication::processEvents();
+
+    auto *path = dialog.findChild<QLineEdit *>("filePickerPath");
+    auto *recent = dialog.findChild<QComboBox *>("filePickerRecentFolders");
+    auto *back = dialog.findChild<QToolButton *>("backButton");
+    require(path && path->isVisible() && recent && recent->isVisible() && !recent->isEditable() && back,
+            "File picker is missing separate folder controls");
+    require(path->text() == QDir::toNativeSeparators(root.absolutePath()), "Path field missed the initial folder");
+    path->setFocus();
+    path->setText(QDir::toNativeSeparators(root.absoluteFilePath(folderName)));
+    enter(path);
+    require(dialog.isVisible() && dialog.directory() == QDir(root.filePath(folderName)),
+            "Enter did not navigate to the typed folder");
+    require(dialog.selectedFiles() == QStringList{root.filePath(folderName + '/' + filename)},
+            "Folder navigation lost the save filename");
+
+    path->setText(QStringLiteral("Missing folder"));
+    enter(path);
+    require(dialog.isVisible() && dialog.directory() == QDir(root.filePath(folderName)),
+            "An invalid path changed folders or accepted the dialog");
+    back->click();
+    require(dialog.directory() == root && path->text() == QDir::toNativeSeparators(root.absolutePath()),
+            "Back did not restore the directory and path text");
+    const int recentIndex = recent->findData(root.absoluteFilePath(folderName));
+    require(recentIndex >= 0, "Recent folders did not remember the typed destination");
+    recent->setCurrentIndex(recentIndex);
+    require(QMetaObject::invokeMethod(recent, "activated", Q_ARG(int, recentIndex)),
+            "Could not activate a recent folder");
+    require(dialog.directory() == QDir(root.filePath(folderName)) && recent->currentIndex() == -1
+            && path->text() == QDir::toNativeSeparators(root.absoluteFilePath(folderName)),
+            "Recent folder did not update the directory and independent path field");
 }
 
 void verifyToolSettings(gui::MainWindow &window) {
@@ -191,6 +241,11 @@ int main(int argc, char **argv) {
             verifyDockLayout(window);
         }
         QTextStream(stdout) << "Dock layout passed\n";
+        return 0;
+    }
+    verifyFilePickerPath();
+    if (application.arguments().contains("--file-picker-path")) {
+        QTextStream(stdout) << "File picker path navigation passed\n";
         return 0;
     }
     for (const auto &definition : gui::uiThemes()) {
