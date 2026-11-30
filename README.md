@@ -100,8 +100,8 @@ Encoder/decoder should be pretty robust now, PGS, WGS and LIV can be read withou
 | Motosport 7 | Import/Export  | Import/Export | PGS, WGS      |
 | Horizon 3   | Import/Export  | Import/Export | PGS, WGS      |
 | Motosport 6 | Import/Export  | Import/Export | PGS           |
-| Horizon 2   | Import/Export  | Import/Export | LIV/LVG       |
-| Motosport 5 | Import/Export  | Import/Export | LIV/LVG       |
+| Horizon 2   | Import/Export  | Import/Export | PGS           |
+| Motosport 5 | Import/Export  | Import/Export | PGS           |
 | Horizon 1   | Import/Export  | Import/Export | LIV/LVG       |
 | Motosport 4 | Import/Export  | Import/Export | LIV/LVG       |
 | Motosport 3 | Import/Export  | Import/Export | LIV/LVG       |

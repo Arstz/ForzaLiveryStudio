@@ -210,6 +210,7 @@ inline QRectF shapeWorldBounds(const fls::scene::Shape &shape, const QSizeF &siz
 struct PlacedTextGlyph {
     int shapeId = -1;
     double originX = 0.0;
+    double originY = 0.0;
 };
 
 struct PlacedTextLine {
@@ -271,7 +272,7 @@ inline PlacedTextLine layoutTextGlyphs(const QString &fontName,
             originX = cursor - ink.left();
             advance = std::max(ink.width(), 1.0);
         }
-        line.glyphs.push_back({shapeId, originX});
+        line.glyphs.push_back({shapeId, originX, fontglyphs::glyphOriginY(shapeId, ink, inkBounds)});
         cursor += advance;
         line.width = cursor;
         cursor += kGlyphGap;

@@ -12,9 +12,10 @@ struct FontBlocks {
     int lower;
 };
 
+constexpr FontBlocks kConvection = {"Convection (xb360 only)", 1101, 1201};
 constexpr FontBlocks kFonts[] = {
     {"Arial", 1901, 2001},
-    {"Convection (xb360 only)", 1101, 1201},
+    kConvection,
     {"Magneto", 1301, 1401},
     {"Freestyle", 1501, 1601},
     {"Pristina", 1701, 1801},
@@ -141,6 +142,27 @@ bool isUpperBlockShape(int shapeId) {
         }
     }
     return false;
+}
+
+double glyphOriginY(int shapeId, const QRectF &ink, const std::function<QRectF(int)> &inkBounds) {
+    const int offset = shapeId - kConvection.lower;
+    if (offset < 0 || offset > 'z' - 'a') {
+        return 0.0;
+    }
+
+    // The lowercase meshes have individual pivots; the capital block supplies the text baseline.
+    const double baseline = inkBounds(kConvection.upper + upperOffset(QLatin1Char('H'))).top();
+    switch ('a' + offset) {
+    case 'g':
+    case 'p':
+    case 'q':
+    case 'y':
+        return baseline + inkBounds(kConvection.lower + lowerOffset(QLatin1Char('n'))).height() - ink.bottom();
+    case 'j':
+        return baseline + inkBounds(kConvection.lower + lowerOffset(QLatin1Char('i'))).height() - ink.bottom();
+    default:
+        return baseline - ink.top();
+    }
 }
 
 } // namespace fontglyphs

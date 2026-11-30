@@ -205,6 +205,39 @@ void verifyDockLayout(gui::MainWindow &window) {
             "Reset Layout leaves the window larger than the screen");
 }
 
+void verifyMaximizedDockRestore() {
+    constexpr QSize expandedSize(1600, 1000);
+    constexpr QSize normalSize(1000, 600);
+    constexpr int bottomHeight = 450;
+    QSettings().remove("layout");
+    {
+        gui::MainWindow window;
+        const auto hideBeforeDestruction = qScopeGuard([&]() { window.hide(); });
+        auto *dock = window.findChild<QDockWidget *>("ShapesDock");
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(expandedSize);
+        window.showNormal();
+        QApplication::processEvents();
+        window.resizeDocks({dock}, {bottomHeight}, Qt::Vertical);
+        window.layout()->activate();
+        require(dock->height() == bottomHeight && window.close(), "Could not save the resized bottom dock");
+    }
+    QWidget geometry;
+    geometry.resize(normalSize);
+    geometry.setWindowState(Qt::WindowMaximized);
+    QSettings().setValue("layout/geometry", geometry.saveGeometry());
+
+    gui::MainWindow window;
+    const auto hideBeforeDestruction = qScopeGuard([&]() { window.hide(); });
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    require(window.isMaximized(), "Saved maximized state was not restored");
+    window.show();
+    window.resize(expandedSize);
+    QApplication::processEvents();
+    require(window.findChild<QDockWidget *>("ShapesDock")->height() == bottomHeight,
+            "The startup resize shrank the restored bottom dock");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -240,6 +273,7 @@ int main(int argc, char **argv) {
             QApplication::processEvents();
             verifyDockLayout(window);
         }
+        verifyMaximizedDockRestore();
         QTextStream(stdout) << "Dock layout passed\n";
         return 0;
     }

@@ -1622,8 +1622,8 @@ bool MainWindow::restoreLayout() {
         return false;
     }
     const QByteArray geometry = settings.value(QStringLiteral("layout/geometry")).toByteArray();
-    const bool restored = restoreState(state);
-    positionToolSettings();
+
+    // Qt uses the startup window state to preserve dock sizes through the initial resize.
     if (!geometry.isEmpty()) {
         restoreGeometry(geometry);
 #ifdef Q_OS_WIN
@@ -1632,6 +1632,8 @@ bool MainWindow::restoreLayout() {
         }
 #endif
     }
+    const bool restored = restoreState(state);
+    positionToolSettings();
 
     return restored;
 }

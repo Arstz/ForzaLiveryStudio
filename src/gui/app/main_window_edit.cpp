@@ -1167,7 +1167,7 @@ void MainWindow::placeTextDialog() {
         layer->name = defaultShapeLayerName(static_cast<quint16>(glyph.shapeId));
         layer->setVectorShape(static_cast<quint16>(glyph.shapeId));
         layer->x = startX + glyph.originX;
-        layer->y = center.y();
+        layer->y = center.y() + glyph.originY;
         const QString id = layer->id;
         state_->insertLayerAboveSelection(std::move(layer), {});
         newIds.push_back(id);
