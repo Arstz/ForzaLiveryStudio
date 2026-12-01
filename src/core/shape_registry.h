@@ -1,7 +1,31 @@
 #pragma once
 
+#include "core_types.h"
+
+#include <QRectF>
 #include <QString>
+#include <QVector>
 #include <QtGlobal>
+
+#include <optional>
+
+namespace fls {
+
+enum class ShapeCatalogue { XboxOnePc, Motorsport2, Motorsport3, Motorsport4Horizon1 };
+
+QString shapeCatalogueCode(ShapeCatalogue catalogue);
+QString shapeCatalogueLabel(ShapeCatalogue catalogue);
+ShapeCatalogue shapeCatalogueForGame(const QString &game);
+QVector<int> catalogueShapeIds(ShapeCatalogue catalogue);
+quint16 catalogueShapeId(ShapeCatalogue catalogue, quint16 nativeId);
+quint16 canonicalEditorShapeId(quint16 editorId);
+quint16 nativeShapeId(quint16 editorId);
+quint16 matchingCatalogueShape(quint16 editorId, ShapeCatalogue catalogue);
+QVector<quint16> fittedCatalogueShapes(quint16 editorId, ShapeCatalogue catalogue);
+std::optional<Matrix3> catalogueRemapTransform(quint16 sourceId, quint16 targetId);
+QRectF catalogueShapeBounds(quint16 editorId);
+
+} // namespace fls
 
 namespace fls::detail {
 

@@ -15,9 +15,9 @@ void require(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-QByteArray shape(bool degenerate = false) {
-    QByteArray bytes(1, '\x02');
-    fls::detail::appendLeU16(bytes, 101);
+QByteArray shape(bool degenerate = false, quint16 id = 101, char marker = '\x02') {
+    QByteArray bytes(1, marker);
+    fls::detail::appendLeU16(bytes, id);
     for (float value : {0.0f, 0.0f, 0.0f, degenerate ? 0.0f : 1.0f,
                        degenerate ? 0.0f : 1.0f, 0.0f}) {
         fls::detail::appendLeFloat(bytes, value);
@@ -69,6 +69,56 @@ void boundaryAndOccupancy() {
         require(!fls::detail::readVinylRecordStream(body.chopped(2), false).complete,
                 "truncated child payload accepted");
     }
+}
+
+void placementWithHeaderLikeBytes() {
+    constexpr int childCount = 97;
+    const QByteArray placement = QByteArray::fromHex("0001200040000000000000803f00000000");
+    const QByteArray childHeader = fls::detail::writeVinylChildHeader(
+        childCount, QByteArray(fls::detail::vinylBitmapBytes(childCount), '\0'), 0x20);
+    QByteArray body = fls::detail::writeVinylChildHeader(2, QByteArray(1, '\x02'));
+    body.append(shape());
+    body.append(placement);
+    body.append(childHeader);
+    body.append((QByteArray(1, '\0') + shape()).repeated(childCount));
+    body.append('\0');
+    const auto stream = fls::detail::readVinylRecordStream(body, false);
+    require(stream.complete, "fixture placement did not frame");
+    const auto sections = fls::VinylTreeDecoder().buildLiverySections(
+        body, {childCount + 1}, fls::kFH6LiverySlots, 1);
+    const auto &tree = sections.front().subtree;
+    require(fls::validateTree(tree).isEmpty() && fls::flattenGroup(tree).size() == childCount + 1,
+            "placement bytes were interpreted as a group header");
+    const auto &root = *std::get<fls::VinylGroupPtr>(tree.items.front().value);
+    const auto &child = *std::get<fls::VinylGroupPtr>(root.items.back().value);
+    require(child.px == fls::detail::readLeFloat(placement, 1) && child.expectedChildren == childCount,
+            "framed group placement was lost");
+}
+
+void legacyLiveryLogos() {
+    constexpr quint16 bareLogo = 33025;
+    constexpr quint16 framedLogo = 33299;
+    QByteArray body = fls::detail::writeVinylChildHeader(3, QByteArray(1, '\0'));
+    body.append(shape(false, bareLogo, '\x01'));
+    body.append('\x01');
+    body.append(shape(false, framedLogo, '\x01'));
+    body.append(shape(false, 101, '\x01'));
+    fls::VinylDecoderOptions options;
+    options.legacyLiveryRecords = true;
+    const auto sections = fls::VinylTreeDecoder(options).buildLiverySections(
+        body, {3}, fls::kFH6LiverySlots, 1);
+    const auto &tree = sections.front().subtree;
+    const auto flattened = fls::flattenGroup(tree);
+    require(fls::validateTree(tree).isEmpty() && flattened.size() == 3,
+            "legacy raster records did not become editable layers");
+    require(flattened[0].raster && flattened[0].rasterId == 257
+            && flattened[0].sourceLogoId == bareLogo && !flattened[0].isMask,
+            "bare legacy logo decoded incorrectly");
+    require(flattened[1].raster && flattened[1].rasterId == 531
+            && flattened[1].sourceLogoId == framedLogo && !flattened[1].isMask,
+            "framed legacy logo decoded incorrectly");
+    require(!flattened[2].raster && flattened[2].shapeId == 101,
+            "legacy logo framing consumed the following vector");
 }
 
 void rootBitmap() {
@@ -221,6 +271,8 @@ int main(int argc, char **argv) {
     try {
         attributes();
         boundaryAndOccupancy();
+        placementWithHeaderLikeBytes();
+        legacyLiveryLogos();
         rootBitmap();
         horizonLiveryFraming();
         if (app.arguments().size() > 1) fixtures(app.arguments().mid(1));

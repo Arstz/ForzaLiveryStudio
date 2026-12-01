@@ -2,6 +2,7 @@
 
 #include "layer.h"
 #include "matrix_math.h"
+#include "raster_decals.h"
 #include "scene_codec.h"
 #include "shape_name_store.h"
 #include "shape_registry.h"
@@ -46,7 +47,8 @@ int importedGroupTerminalDepth(const QHash<QString, const scene::Group *> &group
 
 class VinylSceneImporter {
 public:
-    VinylSceneImporter(VinylSceneDialect dialect, ImportKind kind, int sourceOffset);
+    VinylSceneImporter(VinylSceneDialect dialect, ImportKind kind, int sourceOffset,
+                       ShapeCatalogue catalogue, const QString &rasterGame = {});
     void appendRoot(scene::Group &destination, const VinylGroup &root);
     void appendSections(scene::Group &destination, const QVector<LiverySection> &sections);
 
@@ -63,15 +65,19 @@ private:
     void retainSourceChildren(scene::Group &group) const;
 
     QHash<QString, const scene::Group *> groupsById_;
+    QString rasterGame_;
     VinylSceneDialect dialect_;
     ImportKind kind_;
+    ShapeCatalogue catalogue_;
     int sourceOffset_;
     int shapeIndex_ = 0;
     int groupIndex_ = 0;
 };
 
-VinylSceneImporter::VinylSceneImporter(VinylSceneDialect dialect, ImportKind kind, int sourceOffset)
-    : dialect_(dialect), kind_(kind), sourceOffset_(sourceOffset) {}
+VinylSceneImporter::VinylSceneImporter(VinylSceneDialect dialect, ImportKind kind, int sourceOffset,
+                                        ShapeCatalogue catalogue, const QString &rasterGame)
+    : rasterGame_(rasterGame), dialect_(dialect), kind_(kind), catalogue_(catalogue),
+      sourceOffset_(sourceOffset) {}
 
 void VinylSceneImporter::appendRoot(scene::Group &destination, const VinylGroup &root) {
     appendItems(destination, root.items, 0, vinylGroupMatrix(root), root.isMask);
@@ -110,19 +116,24 @@ std::unique_ptr<scene::Shape> VinylSceneImporter::importShape(
     const VinylShape &shape, const Matrix3 &parentMatrix, bool parentMask) {
     const Matrix3 effective = multiply(parentMatrix, shapeMatrix(shape));
     auto result = std::make_unique<scene::Shape>();
+    const quint16 catalogued = !shape.isLogo && dialect_ == VinylSceneDialect::Xbox360
+        ? catalogueShapeId(catalogue_, shape.shapeId) : 0;
+    const quint16 shapeId = catalogued == 0 ? shape.shapeId : catalogued;
 
     ++shapeIndex_;
     result->id = indexedId("layer", shapeIndex_);
-    result->name = importedVinylLayerName(shape.shapeId,
+    result->name = importedVinylLayerName(shapeId,
         shape.isLogo ? std::optional(shape.rasterId) : std::nullopt);
     result->transform = decomposeTransform2D(effective);
     result->hasSourceTransform = true;
     result->sourceTransform = result->transform;
     if (!shape.isLogo || dialect_ == VinylSceneDialect::Motorsport2023) {
-        result->setVectorShape(shape.shapeId);
+        result->setVectorShape(shapeId);
     }
     if (shape.isLogo) {
-        result->setRasterShape(shape.rasterId);
+        const QSize size = rasterGame_.isEmpty() ? QSize()
+            : sharedRasterDecals().decalSize(shape.rasterId, rasterGame_);
+        result->setRasterShape(shape.rasterId, size.width(), size.height(), rasterGame_);
     }
     result->color = shape.color;
     result->opacity = static_cast<double>(shape.color[3]) / 255.0;
@@ -249,15 +260,20 @@ QString importedVinylLayerName(quint16 shapeId, std::optional<quint32> decalId) 
 }
 
 void appendVinylGroupToScene(Project &project, const VinylGroup &root, int sourceOffset,
-                             VinylSceneDialect dialect) {
+                             VinylSceneDialect dialect, ShapeCatalogue catalogue) {
     scene::ensureProjectSceneRoot(project);
-    VinylSceneImporter{dialect, ImportKind::Group, sourceOffset}.appendRoot(*project.root, root);
+    VinylSceneImporter{dialect, ImportKind::Group, sourceOffset, catalogue}.appendRoot(*project.root, root);
 }
 
 void appendLiverySectionsToScene(Project &project, const QVector<LiverySection> &sections,
-                                 VinylSceneDialect dialect) {
+                                 VinylSceneDialect dialect, ShapeCatalogue catalogue) {
+    const QString rasterGame = dialect == VinylSceneDialect::Xbox360
+        ? (project.liveryPaint.game.isEmpty() ? shapeCatalogueCode(catalogue) : project.liveryPaint.game)
+        : QString();
+
     scene::ensureProjectSceneRoot(project);
-    VinylSceneImporter{dialect, ImportKind::Livery, 0}.appendSections(*project.root, sections);
+    VinylSceneImporter{dialect, ImportKind::Livery, 0, catalogue, rasterGame}
+        .appendSections(*project.root, sections);
 }
 
 } // namespace fls::detail

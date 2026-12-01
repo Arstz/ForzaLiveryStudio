@@ -623,6 +623,9 @@ Project importCGroupFlat(const QString &folderOrFile) {
     const VinylGroup root = payload.startsWith(detail::kXbox360GroupMagic)
         ? detail::readXbox360Group(payload) : decodeGroup(payload, &layerData);
     const QVector<FlattenedLayer> flat = flattenGroup(root);
+    const auto catalogue = detail::isMotorsport2Group(payload) ? ShapeCatalogue::Motorsport2
+        : ShapeCatalogue::Motorsport4Horizon1;
+    const bool xbox360 = payload.startsWith(detail::kXbox360GroupMagic);
 
     Project project = newImportProject(folderOrFile, payload);
     scene::ensureProjectSceneRoot(project);
@@ -634,12 +637,14 @@ Project importCGroupFlat(const QString &folderOrFile) {
         layer.transform = decomposeTransform2D(effective);
         layer.hasSourceTransform = true;
         layer.sourceTransform = layer.transform;
-        layer.vectorId = flatLayer.shapeId;
+        const quint16 catalogued = xbox360 && !flatLayer.raster
+            ? catalogueShapeId(catalogue, flatLayer.shapeId) : 0;
+        layer.vectorId = catalogued == 0 ? flatLayer.shapeId : catalogued;
         layer.logo = flatLayer.raster;
         layer.logoId = flatLayer.rasterId;
         layer.width = flatLayer.rasterWidth;
         layer.height = flatLayer.rasterHeight;
-        layer.name = detail::importedVinylLayerName(flatLayer.shapeId,
+        layer.name = detail::importedVinylLayerName(layer.vectorId,
             flatLayer.raster ? std::optional(flatLayer.rasterId) : std::nullopt);
         layer.color = flatLayer.color;
         layer.mask = flatLayer.isMask;
@@ -656,12 +661,15 @@ Project importCGroupFlat(const QString &folderOrFile) {
     return project;
 }
 
-static Project importCGroupNestedDecoded(const QByteArray &payload, Project project) {
+static Project importCGroupNestedDecoded(const QByteArray &payload, Project project, ShapeCatalogue catalogue) {
     LayerData layerData;
     const bool xbox360 = payload.startsWith(detail::kXbox360GroupMagic);
     const VinylGroup root = xbox360 ? detail::readXbox360Group(payload) : decodeGroup(payload, &layerData);
+    if (detail::isMotorsport2Group(payload)) {
+        catalogue = ShapeCatalogue::Motorsport2;
+    }
     detail::appendVinylGroupToScene(project, root, layerData.start, xbox360
-        ? detail::VinylSceneDialect::Xbox360 : detail::VinylSceneDialect::Horizon);
+        ? detail::VinylSceneDialect::Xbox360 : detail::VinylSceneDialect::Horizon, catalogue);
     return project;
 }
 
@@ -669,19 +677,26 @@ Project importCGroupNested(const QString &folderOrFile) {
     const QByteArray payload = readCGroupPayload(folderOrFile);
     enforcePrivacyPolicyForCGroup(payload);
 
-    return importCGroupNestedDecoded(payload, newImportProject(folderOrFile, payload));
+    return importCGroupNestedDecoded(payload, newImportProject(folderOrFile, payload),
+                                     ShapeCatalogue::Motorsport4Horizon1);
 }
 
 Project importCGroupNestedData(const QByteArray &wrapped, const QByteArray &header,
                                const QString &name) {
+    return importCGroupNestedData(wrapped, header, name, ShapeCatalogue::Motorsport4Horizon1);
+}
+
+Project importCGroupNestedData(const QByteArray &wrapped, const QByteArray &header,
+                               const QString &name, ShapeCatalogue catalogue) {
     const QByteArray payload = wrapped.startsWith("gyvl") || wrapped.startsWith(detail::kXbox360GroupMagic)
         ? wrapped : inflateContainer(wrapped);
     enforcePrivacyPolicyForCGroup(payload);
 
-    return importCGroupNestedDecoded(payload, newImportProject(name, payload, header));
+    return importCGroupNestedDecoded(payload, newImportProject(name, payload, header), catalogue);
 }
 
-static Project importCLiveryDecoded(const LiveryPayload &livery, Project project) {
+static Project importCLiveryDecoded(const LiveryPayload &livery, Project project, ShapeCatalogue catalogue,
+                                    const QString &sourceGame = {}) {
     enforcePrivacyPolicyForCLivery(livery);
     const QVector<LiverySection> sections =
         decodeLiverySections(livery);
@@ -693,6 +708,13 @@ static Project importCLiveryDecoded(const LiveryPayload &livery, Project project
     applyImportedHeaderMetadata(project);
     if (detail::isMotorsport2Livery(livery.raw)) {
         applyMotorsport2Metadata(project, livery.creatorName);
+        catalogue = ShapeCatalogue::Motorsport2;
+    } else if (!livery.xbox360Sections.isEmpty()) {
+        if (!sourceGame.isEmpty()) {
+            project.liveryPaint.game = sourceGame;
+        } else if (catalogue == ShapeCatalogue::Motorsport3) {
+            project.liveryPaint.game = shapeCatalogueCode(catalogue);
+        }
     }
     if (project.liveryPaint.game == QStringLiteral("FH4") && project.headerMetadata
         && project.headerMetadata->formatVersion == 6) {
@@ -701,24 +723,29 @@ static Project importCLiveryDecoded(const LiveryPayload &livery, Project project
     const auto dialect = livery.motorsport ? detail::VinylSceneDialect::Motorsport2023
         : livery.xbox360Sections.isEmpty() ? detail::VinylSceneDialect::Horizon
                                           : detail::VinylSceneDialect::Xbox360;
-    detail::appendLiverySectionsToScene(project, sections, dialect);
+    detail::appendLiverySectionsToScene(project, sections, dialect, catalogue);
     return project;
 }
 
 Project importCLivery(const QString &folderOrFile) {
     const LiveryPayload livery = readLiveryPayload(folderOrFile);
 
-    return importCLiveryDecoded(livery, newLiveryImportProject(folderOrFile));
+    return importCLiveryDecoded(livery, newLiveryImportProject(folderOrFile), ShapeCatalogue::Motorsport4Horizon1);
 }
 
 Project importCLiveryData(const QByteArray &wrapped, const QByteArray &header,
                           const QString &name) {
+    return importCLiveryData(wrapped, header, name, ShapeCatalogue::Motorsport4Horizon1);
+}
+
+Project importCLiveryData(const QByteArray &wrapped, const QByteArray &header,
+                           const QString &name, ShapeCatalogue catalogue, const QString &sourceGame) {
     const LiveryPayload livery = parseLiveryAsset(wrapped);
     Project project;
     project.name = name;
     project.sourceHeader = header;
 
-    return importCLiveryDecoded(livery, std::move(project));
+    return importCLiveryDecoded(livery, std::move(project), catalogue, sourceGame);
 }
 
 namespace {

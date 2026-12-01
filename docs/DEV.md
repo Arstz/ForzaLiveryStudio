@@ -78,6 +78,14 @@ catalogs live in `assets/cars/`. Compact Fit and Lining use
 catalogs consistent with the deployed geometry. See
 [configuration deployment](COMPACT_FIT_CONFIG.md#deployment).
 
+`assets/vector/shape_catalogues.json` maps native shape IDs to editor geometry
+and records verified cross-catalogue matches and affine fits. The fitting tool
+compares transformed alpha coverage across the packed meshes. Export remapping
+composes the destination-to-source fit with the layer's local transform before
+encoding the destination's native ID.
+Pass `--fit-tool <fls_fit_shape_remappings>` to `tools/repack_legacy_shapes.py`
+to regenerate the fits from the meshes being packed.
+
 ## Architecture
 
 CMake builds `fls_core` for codecs and scene data, `fls_profile_compute` for
@@ -88,7 +96,7 @@ the application entry point and links the UI library.
 
 `Project::root` is the canonical `fls::scene::Group`. Groups own child layers,
 and local transforms compose through the hierarchy into world transforms.
-Visual content refers to native shape IDs or stores raster imagery. Guides and
+Visual content refers to editor shape IDs or stores raster imagery. Guides and
 editable Pen and Lining figures are retained as project content.
 
 `EditorState` owns the project and its indexes. The command dispatcher validates

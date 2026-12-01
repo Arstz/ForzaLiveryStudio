@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shape_registry.h"
+
 #include "contour_data.h"
 
 #include <QColor>
@@ -137,6 +139,7 @@ inline constexpr bool kDefaultAutoAdjustNewPenHandles = true;
 inline constexpr bool kDefaultHoverShapeOutline = true;
 
 struct BehaviorSettings {
+    fls::ShapeCatalogue shapeCatalogue = fls::ShapeCatalogue::XboxOnePc;
     bool insertShapeWithLastSelectedColor = true;
     bool insertShapeWithLastSelectedScale = false;
     ContourFillMode contourFillMode = ContourFillMode::Analytic;

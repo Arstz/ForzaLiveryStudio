@@ -3,6 +3,7 @@
 #include "binary_io.h"
 #include "layer.h"
 #include "matrix_math.h"
+#include "shape_registry.h"
 #include "xbox360_vinyl.h"
 
 #include <algorithm>
@@ -18,7 +19,7 @@ constexpr quint16 kLogoFlag = 32768;
 constexpr quint16 kLogoIdMask = kLogoFlag - 1;
 
 quint16 artworkShapeId(const scene::Shape &shape) {
-    if (!shape.isRaster()) return shape.shapeId;
+    if (!shape.isRaster()) return nativeShapeId(shape.shapeId);
     if (shape.rasterId == 0 || shape.rasterId > kLogoIdMask) {
         throw std::runtime_error("logo has an invalid raster identifier");
     }

@@ -2,6 +2,7 @@
 
 #include "core_types.h"
 #include "nested_payload.h"
+#include "shape_registry.h"
 #include "xbox360_crypto.h"
 
 namespace fls {
@@ -36,15 +37,21 @@ struct ExportLayerWarnings {
     quint64 masks = 0;
     quint64 logos = 0;
     quint64 shapes = 0;
+    QHash<quint16, quint64> incompatibleShapeIds;
 };
 
 struct ExportLayerChoices {
     bool keepMasks = false;
     bool keepLogos = true;
     bool keepShapes = false;
+    bool remapShapes = false;
+    QHash<quint16, quint16> shapeRemappings;
 };
 
 QString exportGameCode(ExportGameVersion game);
+ShapeCatalogue exportShapeCatalogue(ExportGameVersion game);
+bool exportSupportsShape(quint16 shapeId, ExportGameVersion game);
+quint16 suggestedExportShape(quint16 shapeId, ExportGameVersion game);
 NativeExportVersions nativeExportVersions(ExportGameVersion game);
 bool isXbox360ExportGame(ExportGameVersion game);
 QString xbox360ExportExtension(ExportGameVersion game, Xbox360FileKind kind);

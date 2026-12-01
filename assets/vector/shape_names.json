@@ -4558,5 +4558,158 @@
   },
   "3840": {
     "name": "CenturyGothic comma"
+  },
+  "30103": {
+    "name": "Triangle (FM2)"
+  },
+  "30104": {
+    "name": "Right triangle (FM2)"
+  },
+  "30105": {
+    "name": "Hexagon (FM2)"
+  },
+  "30111": {
+    "name": "Square frame (FM2)"
+  },
+  "30112": {
+    "name": "Thick circle frame"
+  },
+  "30113": {
+    "name": "Thick triangle frame"
+  },
+  "30114": {
+    "name": "Thick right triangle frame"
+  },
+  "30115": {
+    "name": "Thick hexagon frame"
+  },
+  "30116": {
+    "name": "Thick octagon frame"
+  },
+  "30117": {
+    "name": "Thick cut square frame"
+  },
+  "30119": {
+    "name": "Thick half circle frame"
+  },
+  "30120": {
+    "name": "Shield frame"
+  },
+  "30125": {
+    "name": "Up arrow (FM2)"
+  },
+  "30129": {
+    "name": "Half crescent (FM2)"
+  },
+  "30131": {
+    "name": "Bracket (FM2)"
+  },
+  "30132": {
+    "name": "Thick crescent"
+  },
+  "30133": {
+    "name": "Triangle tip (FM2)"
+  },
+  "30134": {
+    "name": "Arrow tip (FM2)"
+  },
+  "30135": {
+    "name": "Notched arrow tip"
+  },
+  "30136": {
+    "name": "Open hexagon frame"
+  },
+  "30137": {
+    "name": "Diagonal slash (FM2)"
+  },
+  "30138": {
+    "name": "Quarter circle corner"
+  },
+  "30140": {
+    "name": "Jagged arch"
+  },
+  "30204": {
+    "name": "Concentric ring block"
+  },
+  "30205": {
+    "name": "Dotted halftone streak"
+  },
+  "30206": {
+    "name": "Diagonal tires (FM2)"
+  },
+  "30207": {
+    "name": "Gradient flag 1 (FM2)"
+  },
+  "30208": {
+    "name": "Gradient flag 2 (FM2)"
+  },
+  "30214": {
+    "name": "Gradient square 2 OUT (FM2)"
+  },
+  "30215": {
+    "name": "Gradient diamond (FM2)"
+  },
+  "30221": {
+    "name": "Gradient triangle EW (FM2)"
+  },
+  "30222": {
+    "name": "Gradient triangle WE (FM2)"
+  },
+  "30224": {
+    "name": "Gradient right arrow 2 (FM2)"
+  },
+  "30225": {
+    "name": "Gradient twin lines"
+  },
+  "30230": {
+    "name": "Gradient bullet (FM2)"
+  },
+  "30309": {
+    "name": "Staggered squares"
+  },
+  "30310": {
+    "name": "Rough diagonal checkerboard"
+  },
+  "30316": {
+    "name": "Double chevron tread"
+  },
+  "30318": {
+    "name": "Scalloped triple stripe"
+  },
+  "30321": {
+    "name": "Jagged star stripe"
+  },
+  "30331": {
+    "name": "Cracked twin stripes"
+  },
+  "30338": {
+    "name": "Scrollwork border"
+  },
+  "30340": {
+    "name": "Tapered target rings"
+  },
+  "30419": {
+    "name": "Pixelated wave stripe"
+  },
+  "30420": {
+    "name": "Ragged stripe stack"
+  },
+  "30739": {
+    "name": "Solid paint splat"
+  },
+  "30833": {
+    "name": "Curved Tribal Pattern 7"
+  },
+  "31833": {
+    "name": "Forza logo (FM3/FM4/FH1)"
+  },
+  "32040": {
+    "name": "Brush stroke (FM4FH1)"
+  },
+  "32057": {
+    "name": "Liquid mark 1 (FM4FH1)"
+  },
+  "32065": {
+    "name": "Liquid Mark 3 (FM4FH1)"
   }
 }

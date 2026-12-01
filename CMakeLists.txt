@@ -221,6 +221,8 @@ if(FLS_BUILD_HELPER_TOOLS)
         tools/pack_xbox360_shapes/main.cpp
     )
     target_link_libraries(fls_pack_xbox360_shapes PRIVATE fls_core Qt6::Core)
+    add_executable(fls_fit_shape_remappings tools/fit_shape_remappings/main.cpp)
+    target_link_libraries(fls_fit_shape_remappings PRIVATE Qt6::Core Qt6::Gui)
 
     # Console harness: decode livery paint-finish materials and print the resolved
     # render parameters, to trace mis-shaded finishes back to their materialbin values.
@@ -1006,6 +1008,7 @@ set(FLS_GUI_ASSET_FILES
     settings_tips.json
     themes.json
     vector/shape_geometry.json.gz
+    vector/shape_catalogues.json
     vector/shape_names.json
     raster/decal_textures.bin
     raster/logo_names.json
@@ -1040,6 +1043,7 @@ if(NOT FLS_BUILD_HELPER_TOOLS)
             "$<TARGET_FILE_DIR:${FORZA_LIVERY_STUDIO_TARGET}>/fls_model_dump.exe"
             "$<TARGET_FILE_DIR:${FORZA_LIVERY_STUDIO_TARGET}>/fls_pack_decals.exe"
             "$<TARGET_FILE_DIR:${FORZA_LIVERY_STUDIO_TARGET}>/fls_pack_xbox360_shapes${CMAKE_EXECUTABLE_SUFFIX}"
+            "$<TARGET_FILE_DIR:${FORZA_LIVERY_STUDIO_TARGET}>/fls_fit_shape_remappings${CMAKE_EXECUTABLE_SUFFIX}"
             "$<TARGET_FILE_DIR:${FORZA_LIVERY_STUDIO_TARGET}>/fls_finish_dump.exe"
         COMMENT "Removing disabled helper tools from release output"
     )

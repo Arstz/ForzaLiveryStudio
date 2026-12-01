@@ -162,6 +162,57 @@ void testShapeWarning(const QString &directory) {
     require(checked, "shape warning responds to the selected game");
 }
 
+void testShapeRemapping(const QString &directory) {
+    using Game = fls::ExportGameVersion;
+    bool checked = false;
+    QTimer::singleShot(0, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *remappings = dialog->findChild<QPushButton *>("selectShapeRemappings");
+        auto *shapeChoice = dialog->findChild<QComboBox *>("exportShapeWarningChoice");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        for (auto *combo : dialog->findChildren<QComboBox *>()) {
+            if (combo->findText("Forza Horizon 6") < 0) continue;
+            combo->setCurrentIndex(combo->findData(static_cast<int>(Game::Motorsport2)));
+            if (!remappings || !shapeChoice || !buttons || remappings->isHidden() || remappings->isEnabled()) break;
+            shapeChoice->setCurrentIndex(shapeChoice->findText("Remap"));
+            if (!remappings->isEnabled()) break;
+
+            QTimer::singleShot(0, [&] {
+                auto *popup = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!popup || popup == dialog) return;
+                auto *shape = popup->findChild<QComboBox *>("shapeRemapping136");
+                const auto *triangle = popup->findChild<QComboBox *>("shapeRemapping103");
+                auto *popupButtons = popup->findChild<QDialogButtonBox *>();
+                const int index = shape ? shape->findData(30136) : -1;
+                if (index < 0 || !popupButtons || !triangle || triangle->currentData().toInt() != 30103) {
+                    popup->reject();
+                    return;
+                }
+                shape->setCurrentIndex(index);
+                checked = true;
+                popupButtons->button(QDialogButtonBox::Ok)->click();
+            });
+            remappings->click();
+            if (checked) {
+                buttons->button(QDialogButtonBox::Save)->click();
+                return;
+            }
+            break;
+        }
+        dialog->reject();
+    });
+    const auto selected = gui::showExportAssetDialog(nullptr, directory, "Remap test", false, 0,
+        [](Game game) {
+            return game == Game::Motorsport2 ? fls::ExportLayerWarnings{0, 0, 2, {{103, 1}, {136, 1}}}
+                : fls::ExportLayerWarnings{};
+        });
+    require(checked && selected && selected->layerChoices.remapShapes
+        && selected->layerChoices.shapeRemappings.value(103) == 30103
+        && selected->layerChoices.shapeRemappings.value(136) == 30136,
+        "remapping popup must return the fitted suggestion and manual override");
+}
+
 void testWarningChoices(const QString &directory) {
     using Game = fls::ExportGameVersion;
     bool checked = false;
@@ -241,6 +292,7 @@ int main(int argc, char *argv[]) {
             testMaskWarning(output.path(), livery, 0);
         }
         testShapeWarning(output.path());
+        testShapeRemapping(output.path());
         testWarningChoices(output.path());
         qInfo() << "FH5 export target selection passed for groups and liveries";
         return 0;

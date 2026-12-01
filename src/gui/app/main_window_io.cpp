@@ -258,6 +258,26 @@ std::optional<fls::ExportGameVersion> xbox360ImportGame(QWidget *parent, fls::Xb
     return selected == games.front() ? fls::ExportGameVersion::Motorsport4 : fls::ExportGameVersion::Horizon1;
 }
 
+std::optional<fls::ShapeCatalogue> plaintextXbox360Catalogue(QWidget *parent) {
+    using Catalogue = fls::ShapeCatalogue;
+    const QStringList labels{fls::shapeCatalogueLabel(Catalogue::Motorsport3),
+                             fls::shapeCatalogueLabel(Catalogue::Motorsport4Horizon1)};
+    const QString key = QStringLiteral("import/xbox360PlaintextCatalogue");
+    QSettings settings;
+    const auto previous = fls::shapeCatalogueForGame(settings.value(key).toString());
+    bool accepted = false;
+    const QString selected = QInputDialog::getItem(parent, QStringLiteral("Xbox 360 Import"),
+        QStringLiteral("Source shapes catalogue"), labels, previous == Catalogue::Motorsport3 ? 0 : 1,
+        false, &accepted);
+    if (!accepted) {
+        return std::nullopt;
+    }
+    const auto catalogue = selected == labels.front() ? Catalogue::Motorsport3 : Catalogue::Motorsport4Horizon1;
+    settings.setValue(key, fls::shapeCatalogueCode(catalogue));
+
+    return catalogue;
+}
+
 fls::Project createNewProject(bool livery, const QString &creatorName, int carId) {
     fls::Project project;
     project.name = QStringLiteral("Untitled");
@@ -877,10 +897,24 @@ bool MainWindow::importAny(const QString &path, QString *error) {
         try {
             QByteArray bytes = readImportFile(info.absoluteFilePath());
             QString gameCode;
+            fls::ShapeCatalogue catalogue;
             const bool livery = xbox360Kind == fls::Xbox360FileKind::Livery;
+            const bool fm2 = livery ? fls::detail::isMotorsport2Livery(bytes)
+                || fls::detail::isMotorsport2LiveryContainer(bytes) : fls::detail::isMotorsport2Group(bytes);
             const bool plain = livery ? fls::detail::isXbox360LiveryPayload(bytes)
-                || fls::detail::isMotorsport2LiveryContainer(bytes) : bytes.startsWith(fls::detail::kXbox360GroupMagic);
-            if (!plain) {
+                : bytes.startsWith(fls::detail::kXbox360GroupMagic);
+            if (fm2) {
+                catalogue = fls::ShapeCatalogue::Motorsport2;
+            } else if (plain) {
+                const auto selected = plaintextXbox360Catalogue(this);
+                if (!selected) {
+                    return false;
+                }
+                catalogue = *selected;
+                if (catalogue == fls::ShapeCatalogue::Motorsport3) {
+                    gameCode = fls::exportGameCode(fls::ExportGameVersion::Motorsport3);
+                }
+            } else {
                 const auto game = xbox360ImportGame(this, fls::xbox360Envelope(bytes));
                 if (!game) {
                     return false;
@@ -892,17 +926,15 @@ bool MainWindow::importAny(const QString &path, QString *error) {
                 bytes = fls::decryptXbox360Asset(bytes, *game, xbox360Kind, *credentials);
                 rememberXbox360Credentials(*game, xbox360Kind, *credentials);
                 gameCode = fls::exportGameCode(*game);
+                catalogue = fls::shapeCatalogueForGame(gameCode);
             }
             rememberImportDirectory(info.absoluteFilePath(), QStringLiteral("source"));
 
             return loadImportedProject([&]() {
                 fls::Project project = livery
-                    ? fls::importCLiveryData(bytes, {}, info.completeBaseName())
-                    : fls::importCGroupNestedData(bytes, {}, info.completeBaseName());
+                    ? fls::importCLiveryData(bytes, {}, info.completeBaseName(), catalogue, gameCode)
+                    : fls::importCGroupNestedData(bytes, {}, info.completeBaseName(), catalogue);
                 project.sourceFolder = info.absolutePath();
-                if (livery && !gameCode.isEmpty()) {
-                    project.liveryPaint.game = gameCode;
-                }
 
                 return project;
             }, QStringLiteral("Imported %1").arg(path), error);

@@ -3,6 +3,7 @@
 #include "editor_state.h"
 #include "shape_geometry_store.h"
 #include "shape_name_store.h"
+#include "shape_registry.h"
 
 #include <QtCore>
 #include <QtGui>
@@ -131,6 +132,7 @@ public:
     // Logos may only be used in livery projects; hide them for Group projects.
     void setLiveryContext(bool isLivery);
     void setLogoGame(const QString &game);
+    void setShapeCatalogue(fls::ShapeCatalogue catalogue);
     void refreshTheme();
     void resetLayout();
 
@@ -157,6 +159,7 @@ private:
     ShapeGeometryStore geometry_;
     fls::ShapeNameStore names_;
     fls::ShapeNameStore logoNames_;
+    fls::ShapeCatalogue shapeCatalogue_ = fls::ShapeCatalogue::XboxOnePc;
     bool geometryLoaded_ = false;
     bool liveryContext_ = false;
     QHash<QString, QVector<int>> categories_;

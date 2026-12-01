@@ -5,6 +5,7 @@
 #include "vinyl_framing.h"
 
 #include <QHash>
+#include <QSet>
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,9 @@ constexpr quint8 kLegacyShapeMarker = 0x01;
 constexpr quint8 kGeneration2TransformMarker = 0x02;
 constexpr quint8 kCurrentShapeMarker = 0x02;
 constexpr quint8 kCurrentTransformMarker = 0x03;
+constexpr int kBareShapeRecordSize = 31;
+constexpr int kFramedShapeRecordSize = 32;
+constexpr quint16 kLiveryLogoFlag = 32768;
 
 struct Transform {
     double px = 0.0;
@@ -192,14 +196,12 @@ VinylShape decodeShapeAt(const QByteArray &data, int absPos, bool isMask = false
     return shape;
 }
 
-VinylShape decodeLiveryLogoAt(const QByteArray &data, int absPos, quint8 shapeMarker) {
-    const bool framed = (data[absPos] == '\0' || data[absPos] == '\1')
-        && static_cast<quint8>(data[absPos + 1]) == shapeMarker;
+VinylShape decodeLiveryLogoAt(const QByteArray &data, int absPos, quint8 shapeMarker, bool framed) {
     VinylShape logo = decodeShapeAt(
         data, absPos, false, 0, shapeMarker, framed);
     logo.isLogo = true;
     logo.logoId = logo.shapeId;
-    logo.rasterId = static_cast<quint32>(logo.logoId & 0x7fff);
+    logo.rasterId = static_cast<quint32>(logo.logoId & (kLiveryLogoFlag - 1));
     return logo;
 }
 
@@ -285,30 +287,33 @@ bool groupAtOrAfterControlByte(
     quint8 shapeMarker = kCurrentShapeMarker,
     quint8 transformTerminator = kCurrentTransformMarker);
 
-int liveryLogoRecordSize(const QByteArray &data, int pos, int end, quint8 shapeMarker) {
-    const bool framed = pos >= 0 && pos + 1 < end
-        && (data[pos] == '\0' || data[pos] == '\1')
-        && static_cast<quint8>(data[pos + 1]) == shapeMarker;
-    const int size = framed ? 32 : 31;
-    const int fieldOffset = framed ? 0 : -1;
-    if (pos < 0 || pos + size > end || pos + size > data.size()
-        || (!framed && static_cast<quint8>(data[pos]) != shapeMarker)) {
-        return 0;
+int liveryLogoRecordSize(const QByteArray &data, int pos, int end, quint8 shapeMarker,
+                         int physicalSize = 0) {
+    for (const int size : {kFramedShapeRecordSize, kBareShapeRecordSize}) {
+        if (pos < 0 || pos + size > end || pos + size > data.size()
+            || (physicalSize > 0 && size != physicalSize)) {
+            continue;
+        }
+        const bool framed = size == kFramedShapeRecordSize;
+        const int markerPos = pos + (framed ? 1 : 0);
+        if ((framed && data[pos] != '\0' && data[pos] != '\1')
+            || static_cast<quint8>(data[markerPos]) != shapeMarker
+            || readLeU16(data, markerPos + 1) < kLiveryLogoFlag) {
+            continue;
+        }
+        const double rotation = readLeFloat(data, markerPos + 3);
+        const double x = readLeFloat(data, markerPos + 7);
+        const double y = readLeFloat(data, markerPos + 11);
+        const double scaleX = std::abs(readLeFloat(data, markerPos + 15));
+        const double scaleY = std::abs(readLeFloat(data, markerPos + 19));
+        if (std::abs(rotation) <= 10000.0 && std::abs(x) < 50000.0 && std::abs(y) < 50000.0
+            && scaleX > 1e-6 && scaleX < 200.0
+            && scaleY > 1e-6 && scaleY < 200.0) {
+            return size;
+        }
     }
-    const quint16 logoId = readLeU16(data, pos + 2 + fieldOffset);
-    if (logoId < 0x8000) {
-        return 0;
-    }
-    const double rot = readLeFloat(data, pos + 4 + fieldOffset);
-    const double px = readLeFloat(data, pos + 8 + fieldOffset);
-    const double py = readLeFloat(data, pos + 12 + fieldOffset);
-    const double sx = readLeFloat(data, pos + 16 + fieldOffset);
-    const double sy = readLeFloat(data, pos + 20 + fieldOffset);
-    const bool valid = std::abs(rot) <= 10000.0
-        && std::abs(px) < 50000.0 && std::abs(py) < 50000.0
-        && std::abs(sx) > 1e-6 && std::abs(sx) < 200.0
-        && std::abs(sy) > 1e-6 && std::abs(sy) < 200.0;
-    return valid ? size : 0;
+
+    return 0;
 }
 
 bool isLiveryLogoAt(const QByteArray &data, int pos, int end, quint8 shapeMarker) {
@@ -971,6 +976,11 @@ InitialTransformResult readInitialChildTransform(
     return InitialTransformResult{pos, std::nullopt, QByteArray()};
 }
 
+struct PhysicalArtwork {
+    QHash<int, int> shapes;
+    QSet<int> groupPlacementStarts;
+};
+
 struct WalkState {
     QVector<VinylGroupPtr> stack;
     std::optional<Transform> pendingTransform;
@@ -980,7 +990,7 @@ struct WalkState {
     bool pendingMask = false;
     int decodedDecals = 0;
     const QHash<quint16, int> *logoExtraCounts = nullptr;
-    const QHash<int, int> *physicalShapes = nullptr;
+    const PhysicalArtwork *physicalArtwork = nullptr;
 
     void clearPendingShapeState() {
         pendingTransform.reset();
@@ -991,12 +1001,16 @@ struct WalkState {
     }
 };
 
-void collectPhysicalShapes(const detail::VinylPhysicalGroup &group, QHash<int, int> &shapes) {
+void collectPhysicalArtwork(const detail::VinylPhysicalGroup &group, PhysicalArtwork &artwork,
+                            int offset = 0) {
     for (const auto &shape : group.shapes) {
-        shapes.insert(shape.start, shape.size());
+        artwork.shapes.insert(shape.start - offset, shape.size());
+    }
+    if (group.scalarBytes > 0) {
+        artwork.groupPlacementStarts.insert(group.span.start - offset);
     }
     for (const auto &child : group.groups) {
-        collectPhysicalShapes(child, shapes);
+        collectPhysicalArtwork(child, artwork, offset);
     }
 }
 
@@ -1088,9 +1102,12 @@ int walkStep(const QByteArray &layerData, int pos, int end, WalkState &s,
     const std::optional<bool> expectsGroup = nextChildIsGroup(*stack.back());
     const bool mayDecodeGroup = !expectsGroup || *expectsGroup;
     const bool mayDecodeShape = !expectsGroup || !*expectsGroup;
+    const bool startsGroupPlacement = liveryDialect && s.physicalArtwork
+        && s.physicalArtwork->groupPlacementStarts.contains(pos);
+    const int physicalShapeSize = s.physicalArtwork ? s.physicalArtwork->shapes.value(pos) : 0;
 
     auto markerlessInfo = (s.pendingTransform || expectsGroup.value_or(false))
-            && mayDecodeGroup
+            && mayDecodeGroup && !startsGroupPlacement
         ? validMarkerlessGroupAt(layerData, pos, end, false, liveryDialect,
                                  shapeMarker, transformTerminator)
         : std::optional<GroupInfo>{};
@@ -1114,12 +1131,13 @@ int walkStep(const QByteArray &layerData, int pos, int end, WalkState &s,
         return pos + 1;
     }
 
-    const int logoRecordSize = liveryDialect && (shapeMarker == kCurrentShapeMarker || legacyLogos) && mayDecodeShape
-        ? liveryLogoRecordSize(layerData, pos, end, shapeMarker) : 0;
+    const int logoRecordSize = liveryDialect && mayDecodeShape
+            && (physicalShapeSize > 0 || shapeMarker == kCurrentShapeMarker || legacyLogos)
+        ? liveryLogoRecordSize(layerData, pos, end, shapeMarker, physicalShapeSize) : 0;
     if (logoRecordSize > 0) {
-        const VinylShape logo = decodeLiveryLogoAt(layerData, pos, shapeMarker);
-        if (trailingMaskState && layerData[pos] == '\1'
-            && static_cast<quint8>(layerData[pos + 1]) == shapeMarker) {
+        const bool framed = logoRecordSize == kFramedShapeRecordSize;
+        const VinylShape logo = decodeLiveryLogoAt(layerData, pos, shapeMarker, framed);
+        if (trailingMaskState && framed && layerData[pos] == '\1') {
             markPreviousShapeAsMask(s, liveryDialect);
         }
         addShape(*stack.back(), logo);
@@ -1161,12 +1179,12 @@ int walkStep(const QByteArray &layerData, int pos, int end, WalkState &s,
         return pos + shapeRecordSize;
     }
 
-    if (mayDecodeShape && !s.pendingTransform && s.physicalShapes && s.physicalShapes->contains(pos)) {
+    if (mayDecodeShape && !s.pendingTransform && physicalShapeSize > 0) {
         ++stack.back()->skippedChildren;
         ++s.decodedDecals;
         s.clearPendingShapeState();
 
-        return pos + s.physicalShapes->value(pos);
+        return pos + physicalShapeSize;
     }
 
     // Embedded and standalone transforms use different marker dialects.
@@ -1347,22 +1365,18 @@ VinylGroup VinylTreeDecoder::buildTree(const QByteArray &layerData, const QByteA
                        : (physical.complete && physical.legacy ? kGeneration1TransformMarker : kCurrentTransformMarker));
     int pos = 0;
     const int end = layerData.size();
-    QHash<int, int> physicalShapes;
+    PhysicalArtwork physicalArtwork;
     if (physical.complete) {
         const int start = getLayerData(fullPayload).start;
-        QHash<int, int> absoluteShapes;
         for (const auto &record : physical.records) {
             if (record.group) {
-                collectPhysicalShapes(*record.group, absoluteShapes);
+                collectPhysicalArtwork(*record.group, physicalArtwork, start);
             }
-        }
-        for (auto it = absoluteShapes.cbegin(); it != absoluteShapes.cend(); ++it) {
-            physicalShapes.insert(it.key() - start, it.value());
         }
     }
     WalkState state;
     state.stack = QVector<VinylGroupPtr>{root};
-    state.physicalShapes = physical.complete ? &physicalShapes : nullptr;
+    state.physicalArtwork = physical.complete ? &physicalArtwork : nullptr;
 
     auto initial = readInitialChildTransform(
         layerData, pos, end, shapeMarker, transformTerminator);
@@ -1406,11 +1420,11 @@ QVector<LiverySection> VinylTreeDecoder::buildLiverySections(const QByteArray &b
     const auto physicalStream = detail::readVinylRecordStream(decoderBody, options_.legacyLiveryRecords);
     const auto physicalSections = detail::mapVinylSections(physicalStream, sectionCounts, slotCount);
     const bool physicalMapping = physicalSections.size() == slotCount;
-    QHash<int, int> physicalShapes;
+    PhysicalArtwork physicalArtwork;
     if (physicalMapping) {
         for (const auto &record : physicalStream.records) {
             if (record.group) {
-                collectPhysicalShapes(*record.group, physicalShapes);
+                collectPhysicalArtwork(*record.group, physicalArtwork);
             }
         }
     }
@@ -1477,7 +1491,7 @@ QVector<LiverySection> VinylTreeDecoder::buildLiverySections(const QByteArray &b
             WalkState state;
             state.stack = QVector<VinylGroupPtr>{holder, sectionNode};
             state.logoExtraCounts = &logoExtraCounts;
-            state.physicalShapes = physicalMapping ? &physicalShapes : nullptr;
+            state.physicalArtwork = physicalMapping ? &physicalArtwork : nullptr;
             const bool invertOddLiveryRotation = slot != kTopLiverySlot;
             int guard = 0;
             while ((physical != nullptr || state.decodedDecals < target)

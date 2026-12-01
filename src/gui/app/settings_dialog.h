@@ -92,6 +92,7 @@ private:
     QCheckBox *discardModelOnLiveryOpen_ = nullptr;
     QCheckBox *loadCarTextures_ = nullptr;
     QCheckBox *pasteInPlace_ = nullptr;
+    QComboBox *shapeCatalogue_ = nullptr;
     QComboBox *toolbarViewCombo_ = nullptr;
     QCheckBox *separateSelectAndMarqueeToolsCheck_ = nullptr;
     QCheckBox *separateOpacityAndSkewToolsCheck_ = nullptr;

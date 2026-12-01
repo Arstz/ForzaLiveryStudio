@@ -1215,6 +1215,8 @@ BehaviorSettings loadBehaviorSettings() {
     QSettings settings;
     const BehaviorSettings defaults;
     BehaviorSettings result = defaults;
+    result.shapeCatalogue = fls::shapeCatalogueForGame(
+        settings.value(QStringLiteral("ui/behavior/shapeCatalogue")).toString());
     result.insertShapeWithLastSelectedColor = settings.value(QStringLiteral("ui/behavior/insertShapeWithLastSelectedColor"), result.insertShapeWithLastSelectedColor).toBool();
     result.insertShapeWithLastSelectedScale = settings.value(QStringLiteral("ui/behavior/insertShapeWithLastSelectedScale"), result.insertShapeWithLastSelectedScale).toBool();
     const QString fillMode = settings.value(QStringLiteral("ui/behavior/contourFillMode"),
@@ -1300,6 +1302,8 @@ void saveBehaviorSettings(const BehaviorSettings &settings) {
     QSettings qsettings;
     QVariantMap gameFolders;
     const BehaviorSettings defaults;
+    qsettings.setValue(QStringLiteral("ui/behavior/shapeCatalogue"),
+                       fls::shapeCatalogueCode(settings.shapeCatalogue));
     qsettings.setValue(QStringLiteral("ui/behavior/insertShapeWithLastSelectedColor"), settings.insertShapeWithLastSelectedColor);
     qsettings.setValue(QStringLiteral("ui/behavior/insertShapeWithLastSelectedScale"), settings.insertShapeWithLastSelectedScale);
     const QString fillMode = settings.contourFillMode == ContourFillMode::CompactFit

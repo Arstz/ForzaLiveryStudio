@@ -513,6 +513,15 @@ SettingsDialog::SettingsDialog(UiTheme theme,
     loadCarTextures_->setChecked(behaviorSettings_.loadCarTextures);
     addSettingRow(editorPage, QStringLiteral("editor.load_car_textures"),
                   QStringLiteral("Load car textures"), loadCarTextures_, tips);
+    shapeCatalogue_ = new QComboBox(editorPage.widget);
+    shapeCatalogue_->setObjectName(QStringLiteral("editorShapeCatalogue"));
+    for (const auto catalogue : {fls::ShapeCatalogue::XboxOnePc, fls::ShapeCatalogue::Motorsport4Horizon1,
+                                 fls::ShapeCatalogue::Motorsport2, fls::ShapeCatalogue::Motorsport3}) {
+        shapeCatalogue_->addItem(fls::shapeCatalogueLabel(catalogue), static_cast<int>(catalogue));
+    }
+    shapeCatalogue_->setCurrentIndex(shapeCatalogue_->findData(static_cast<int>(behaviorSettings_.shapeCatalogue)));
+    addSettingRow(editorPage, QStringLiteral("editor.shape_catalogue"),
+                  QStringLiteral("Shapes catalogue"), shapeCatalogue_, tips);
 
     SettingsPage keybindsPage = createSettingsPage(pages);
     shortcutEdits_.reserve(shortcuts_.size());
@@ -665,6 +674,7 @@ BehaviorSettings SettingsDialog::selectedBehaviorSettings() const {
     }
     result.discardModelOnLiveryOpen = discardModelOnLiveryOpen_->isChecked();
     result.loadCarTextures = loadCarTextures_->isChecked();
+    result.shapeCatalogue = static_cast<fls::ShapeCatalogue>(shapeCatalogue_->currentData().toInt());
 
     return result;
 }

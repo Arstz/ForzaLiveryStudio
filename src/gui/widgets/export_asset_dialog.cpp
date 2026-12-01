@@ -1,28 +1,35 @@
 #include "export_asset_dialog.h"
 #include "car_registry.h"
+#include "shapes_browser_widget.h"
 #include "theme_manager.h"
 
-#include <QComboBox>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QCompleter>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QStyle>
 #include <QStyleOptionComboBox>
 #include <QVariant>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <exception>
 
 namespace gui {
@@ -50,6 +57,8 @@ namespace {
 
 constexpr int kDialogWidth = 640;
 constexpr int kDialogHeight = 400;
+constexpr QSize kRemappingDialogSize(700, 520);
+constexpr QSize kRemappingPreviewSize(52, 52);
 constexpr int kLayoutMargin = kUiMargin;
 constexpr int kLayoutSpacing = kUiSpacing;
 constexpr int kComboLabelInset = 2;
@@ -59,6 +68,9 @@ constexpr char kLastContainerFormatSettingsKey[] = "export/lastContainerFormat";
 constexpr char kNativeIndexSettingsKey[] = "export/wgsFh5Index";
 constexpr char kImportIndexSettingsKey[] = "export/wgsFh5ImportIndex";
 const QString kDiscardChoiceText = QStringLiteral("Discard");
+const QString kKeepChoiceText = QStringLiteral("Keep");
+const QString kRemapChoiceText = QStringLiteral("Remap");
+enum class WarningChoice { Discard, Keep, Remap };
 
 struct ExportContainerOption {
     ExportContainerFormat format;
@@ -92,7 +104,9 @@ void sizeWarningChoice(QComboBox &choice) {
     const QRect labelRect = choice.style()->subControlRect(
         QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, &choice);
     const int horizontalInsets = option.rect.width() - labelRect.width();
-    const int labelWidth = choice.fontMetrics().horizontalAdvance(kDiscardChoiceText);
+    const auto metrics = choice.fontMetrics();
+    const int labelWidth = std::max({metrics.horizontalAdvance(kDiscardChoiceText),
+        metrics.horizontalAdvance(kKeepChoiceText), metrics.horizontalAdvance(kRemapChoiceText)});
     choice.setFixedWidth(labelWidth + kComboLabelInset + horizontalInsets);
 }
 
@@ -102,7 +116,11 @@ struct ExportWarningRow {
     QComboBox *choice = nullptr;
 
     bool keepsWarning() const {
-        return !row->isHidden() && choice->currentData().toBool();
+        return !row->isHidden() && choice->currentData().toInt() == static_cast<int>(WarningChoice::Keep);
+    }
+
+    bool remapsWarning() const {
+        return !row->isHidden() && choice->currentData().toInt() == static_cast<int>(WarningChoice::Remap);
     }
 
     void update(const QString &text, bool visible) const {
@@ -112,6 +130,109 @@ struct ExportWarningRow {
         row->setVisible(visible);
     }
 };
+
+QString remappingShapeLabel(quint16 id) {
+    const QString name = fls::friendlyShapeLayerName(id);
+
+    return name.isEmpty() ? QStringLiteral("Shape %1").arg(id) : name;
+}
+
+std::optional<QHash<quint16, quint16>> selectShapeRemappings(
+    QWidget *parent, const QHash<quint16, quint64> &sourceIds, ExportGameVersion game,
+    const QHash<quint16, quint16> &previous) {
+    ShapeGeometryStore geometry;
+    geometry.loadDefault();
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Select remappings"));
+    dialog.resize(kRemappingDialogSize);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *scroll = new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    auto *contents = new QWidget(scroll);
+    auto *grid = new QGridLayout(contents);
+    const auto targetCatalogue = fls::exportShapeCatalogue(game);
+    grid->addWidget(new QLabel(QStringLiteral("Source shape"), contents), 0, 0, 1, 2);
+    grid->addWidget(new QLabel(QStringLiteral("Destination shape — %1").arg(
+        fls::shapeCatalogueLabel(targetCatalogue)), contents), 0, 3, 1, 2);
+    grid->setColumnStretch(4, 1);
+    grid->setAlignment(Qt::AlignTop);
+
+    auto *targets = new QStandardItemModel(&dialog);
+    const auto addTarget = [targets](const QString &label, int id) {
+        auto *item = new QStandardItem(label);
+        item->setData(id, Qt::UserRole);
+        targets->appendRow(item);
+    };
+    addTarget(kDiscardChoiceText, 0);
+    for (const int id : fls::catalogueShapeIds(targetCatalogue)) {
+        if (fls::exportSupportsShape(static_cast<quint16>(id), game)) {
+            addTarget(remappingShapeLabel(static_cast<quint16>(id)), id);
+        }
+    }
+
+    auto ids = sourceIds.keys();
+    std::ranges::sort(ids);
+    QHash<quint16, QComboBox *> selectors;
+    const QColor ink = uiColors(currentUiTheme()).text;
+    int row = 1;
+    const auto setPreview = [&geometry, ink](QLabel *label, quint16 id) {
+        label->setPixmap(id == 0 ? QPixmap() : QPixmap::fromImage(
+            renderShapePreviewImage(geometry, id, kRemappingPreviewSize, ink)));
+    };
+    for (const quint16 id : ids) {
+        auto *source = new QLabel(contents);
+        auto *target = new QLabel(contents);
+        source->setFixedSize(kRemappingPreviewSize);
+        target->setFixedSize(kRemappingPreviewSize);
+        setPreview(source, id);
+        auto *label = new QLabel(QStringLiteral("%1\n%2 layer(s)")
+            .arg(remappingShapeLabel(id)).arg(sourceIds.value(id)), contents);
+        label->setWordWrap(true);
+        auto *choice = new QComboBox(contents);
+        choice->setModel(targets);
+        choice->setObjectName(QStringLiteral("shapeRemapping%1").arg(id));
+        choice->setEditable(true);
+        choice->setInsertPolicy(QComboBox::NoInsert);
+        choice->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+        choice->completer()->setFilterMode(Qt::MatchContains);
+        choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        const int suggested = choice->findData(previous.value(id, fls::suggestedExportShape(id, game)));
+        choice->setCurrentIndex(std::max(0, suggested));
+        setPreview(target, static_cast<quint16>(choice->currentData().toInt()));
+        QObject::connect(choice, &QComboBox::editTextChanged, &dialog, [setPreview, choice, target](const QString &text) {
+            const int index = choice->findText(text);
+            setPreview(target, static_cast<quint16>(choice->itemData(index).toInt()));
+        });
+        selectors.insert(id, choice);
+        grid->addWidget(source, row, 0);
+        grid->addWidget(label, row, 1);
+        grid->addWidget(new QLabel(QStringLiteral("→"), contents), row, 2, Qt::AlignCenter);
+        grid->addWidget(target, row, 3);
+        grid->addWidget(choice, row++, 4);
+    }
+    scroll->setWidget(contents);
+    layout->addWidget(scroll, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    QHash<quint16, quint16> result;
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        for (auto it = selectors.cbegin(); it != selectors.cend(); ++it) {
+            QComboBox *choice = it.value();
+            const int index = choice->findText(choice->currentText());
+            if (index < 0) {
+                choice->setFocus();
+                QMessageBox::information(&dialog, QStringLiteral("Select remappings"),
+                    QStringLiteral("Choose a shape from the target catalogue or select Discard."));
+                return;
+            }
+            result.insert(it.key(), static_cast<quint16>(choice->itemData(index).toInt()));
+        }
+        dialog.accept();
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    return dialog.exec() == QDialog::Accepted ? std::optional(result) : std::nullopt;
+}
 
 class ExportAssetDialog final : public QDialog {
 public:
@@ -215,10 +336,25 @@ public:
         maskWarning_ = addWarningRow(layout, QStringLiteral("exportMaskWarning"));
         logoWarning_ = addWarningRow(layout, QStringLiteral("exportLogoWarning"));
         shapeWarning_ = addWarningRow(layout, QStringLiteral("exportShapeWarning"));
+        shapeWarning_.choice->addItem(kRemapChoiceText, static_cast<int>(WarningChoice::Remap));
         buttons_ = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
         buttons_->button(QDialogButtonBox::Save)->setText(QStringLiteral("Export"));
-        layout->addWidget(buttons_);
+        remappingsButton_ = new QPushButton(QStringLiteral("Select remappings"), this);
+        remappingsButton_->setObjectName(QStringLiteral("selectShapeRemappings"));
+        remappingsButton_->setAutoDefault(false);
+        auto *footer = new QHBoxLayout();
+        footer->addWidget(remappingsButton_);
+        footer->addStretch();
+        footer->addWidget(buttons_);
+        layout->addLayout(footer);
 
+        connect(remappingsButton_, &QPushButton::clicked, this, [this] {
+            const auto selected = selectShapeRemappings(this, incompatibleShapes_, warningGame_,
+                shapeRemappings_.value(warningGame_));
+            if (selected) {
+                shapeRemappings_.insert(warningGame_, *selected);
+            }
+        });
         connect(browse_, &QPushButton::clicked, this, [this]() { browseDirectory(); });
         connect(indexBrowse, &QPushButton::clicked, this, [this]() { browseIndex(); });
         connect(indexEdit_, &QLineEdit::textChanged, this, [this]() {
@@ -265,7 +401,11 @@ public:
         selected.containerFormat = selectedFormat();
         selected.wgsTarget = wgsTarget_;
         selected.layerChoices = {maskWarning_.keepsWarning(), logoWarning_.keepsWarning(),
-                                 shapeWarning_.keepsWarning()};
+                                  shapeWarning_.keepsWarning()};
+        selected.layerChoices.remapShapes = shapeWarning_.remapsWarning();
+        if (selected.layerChoices.remapShapes) {
+            selected.layerChoices.shapeRemappings = shapeRemappings_.value(warningGame_);
+        }
 
         return selected;
     }
@@ -286,9 +426,9 @@ private:
         warning.choice->setProperty("uiCompactDropDown", true);
         warning.choice->setObjectName(name + QStringLiteral("Choice"));
         if (!keepOnly) {
-            warning.choice->addItem(kDiscardChoiceText, false);
+            warning.choice->addItem(kDiscardChoiceText, static_cast<int>(WarningChoice::Discard));
         }
-        warning.choice->addItem(QStringLiteral("Keep"), true);
+        warning.choice->addItem(kKeepChoiceText, static_cast<int>(WarningChoice::Keep));
         sizeWarningChoice(*warning.choice);
         rowLayout->addWidget(warning.label, 1);
         rowLayout->addWidget(warning.choice);
@@ -300,6 +440,8 @@ private:
 
     void updateWarnings(ExportGameVersion game) {
         const auto warnings = layerWarnings_ ? layerWarnings_(game) : fls::ExportLayerWarnings{};
+        warningGame_ = game;
+        incompatibleShapes_ = warnings.incompatibleShapeIds;
         const bool importProfile = selectedFormat() == ExportContainerFormat::WgsFh5ToMotorsport;
         const QString gameName = gameVersion_->currentText();
         const QString name = importProfile ? QStringLiteral("Forza Horizon 5") : gameName;
@@ -322,6 +464,7 @@ private:
     }
 
     void updateExportButtonText() {
+        remappingsButton_->setEnabled(shapeWarning_.remapsWarning() && !incompatibleShapes_.isEmpty());
         const bool keepsWarning = carWarning_.keepsWarning() || maskWarning_.keepsWarning()
             || logoWarning_.keepsWarning() || shapeWarning_.keepsWarning();
         buttons_->button(QDialogButtonBox::Save)->setText(keepsWarning
@@ -482,11 +625,15 @@ private:
     QGroupBox *wgsOptions_ = nullptr;
     QCheckBox *gameClosed_ = nullptr;
     QDialogButtonBox *buttons_ = nullptr;
+    QPushButton *remappingsButton_ = nullptr;
     QString pgsDirectory_;
     QMap<ExportGameVersion, QString> wgsPaths_;
     std::optional<fls::WgsExportTarget> wgsTarget_;
     std::optional<ExportGameVersion> wgsPathGame_;
     std::function<fls::ExportLayerWarnings(ExportGameVersion)> layerWarnings_;
+    QHash<quint16, quint64> incompatibleShapes_;
+    QMap<ExportGameVersion, QHash<quint16, quint16>> shapeRemappings_;
+    ExportGameVersion warningGame_ = ExportGameVersion::Horizon6;
     bool livery_ = false;
     bool wgsActive_ = false;
     int carId_ = 0;

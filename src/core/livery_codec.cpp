@@ -1433,7 +1433,7 @@ QByteArray buildLiveryGyvlForSectionCount(const Project &project, int sectionCou
         if (keepIncompatibleShapes) {
             expected.removeIf([](const scene::Shape *shape) {
                 return !shape->isRaster() && (shape->shapeId & kLogoFlag) == 0
-                    && !detail::isKnownShapeId(detail::canonicalShapeId(shape->shapeId));
+                    && !detail::isKnownShapeId(detail::canonicalShapeId(nativeShapeId(shape->shapeId)));
             });
         }
         if (actual.size() != expected.size()) {

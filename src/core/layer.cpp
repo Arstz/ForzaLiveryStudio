@@ -1,6 +1,7 @@
 #include "layer.h"
 
 #include "matrix_math.h"
+#include "shape_registry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -67,12 +68,12 @@ bool Shape::isRaster() const {
 }
 
 void Shape::setVectorShape(quint16 id) {
-    shapeId = id;
+    shapeId = canonicalEditorShapeId(id);
     raster = false;
     rasterId = 0;
     rasterGame.clear();
     auto vector = std::make_unique<VectorContainer>();
-    vector->shapeId = id;
+    vector->shapeId = shapeId;
     visual = std::move(vector);
 }
 

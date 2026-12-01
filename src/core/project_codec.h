@@ -2,6 +2,7 @@
 
 #include "core_types.h"
 #include "nested_payload.h"
+#include "shape_registry.h"
 
 #include <QJsonObject>
 #include <QString>
@@ -22,9 +23,13 @@ Project importCGroupFlat(const QString &folderOrFile);
 Project importCGroupNested(const QString &folderOrFile);
 Project importCGroupNestedData(const QByteArray &wrapped, const QByteArray &header,
                                const QString &name);
+Project importCGroupNestedData(const QByteArray &wrapped, const QByteArray &header,
+                               const QString &name, ShapeCatalogue catalogue);
 Project importCLivery(const QString &folderOrFile);
 Project importCLiveryData(const QByteArray &wrapped, const QByteArray &header,
                           const QString &name);
+Project importCLiveryData(const QByteArray &wrapped, const QByteArray &header,
+                           const QString &name, ShapeCatalogue catalogue, const QString &sourceGame = {});
 void exportNestedProjectFolder(const Project &project, const QString &outputFolder,
                                const QString &name = {}, const SpriteSizeFn &spriteSize = {});
 

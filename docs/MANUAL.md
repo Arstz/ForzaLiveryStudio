@@ -16,7 +16,11 @@ There are 2 project types available in the editor `Group` and `Livery`. Currentl
 
 Save your work as a `.3so` project via `File->Save Project`, and reopen it with `File->Open Project`. Autosave is configurable in `Window->Settings` and updates projects that have already been saved. Recovery copies also cover unsaved work and can be restored after an unexpected exit.
 
-Exporting the project is done with `File->Export`, select the destination folder, game and format. Supported games are FH2–FH6, FM5–FM7 and Motorsport 2023. The export folder is named according to project metadata. If a livery fails to load ingame on an older title (endless Saving...), exit the game, delete the livery from the folder, ungroup all and export again.
+Exporting the project is done with `File->Export`, select the destination folder, game and format. Supported games are FH1–FH6, FM2–FM7 and Motorsport 2023. The export folder is named according to project metadata. If a livery fails to load ingame on an older title (endless Saving...), exit the game, delete the livery from the folder, ungroup all and export again.
+
+Use `Window → Settings → Editor → Shapes catalogue` to choose the shapes available for placement. Xbox One / PC is the default. Imported Xbox 360 artwork keeps the source catalogue geometry; the importer asks for the catalogue when the file format is shared.
+
+When export reports incompatible shapes, choose **Remap** and click **Select remappings** to inspect the source and destination previews. The editor preselects verified geometry matches. You can choose another target shape or discard the layer. Remapping changes the exported artwork only.
 
 Use `File->Export project to SVG` to save the project's vector shapes as separate SVG elements with flattened transforms and no groups, raster logos will be discarded. To export livery load the car model first, the SVG will match the UV unwrap.
 

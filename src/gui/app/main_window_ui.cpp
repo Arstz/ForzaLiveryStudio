@@ -370,6 +370,7 @@ void MainWindow::setupDocks() {
                                      QStringLiteral("PropertyColor.xpm"), Qt::LeftDockWidgetArea, colorPalette_);
 
     shapesBrowser_ = new ShapesBrowserWidget(this);
+    shapesBrowser_->setShapeCatalogue(behaviorSettings.shapeCatalogue);
     shapesBrowser_->setShapeSelectedCallback([this](int shapeId) { insertShape(shapeId); });
     shapesBrowser_->setShapeReplaceCallback([this](int shapeId) { replaceSelectedShape(shapeId); });
     shapesBrowser_->setLogoSelectedCallback([this](const QString &game, quint32 rasterId, int width, int height) {
@@ -1032,6 +1033,9 @@ void MainWindow::refreshThemedIcons() {
 void MainWindow::applyBehaviorSettings(const BehaviorSettings &settings, bool save) {
     const BehaviorSettings previous = save ? loadBehaviorSettings() : BehaviorSettings{};
     const bool gameFoldersChanged = save && previous.gameFolders != settings.gameFolders;
+    if (shapesBrowser_ != nullptr) {
+        shapesBrowser_->setShapeCatalogue(settings.shapeCatalogue);
+    }
     if (treeModel_ != nullptr) {
         const bool previewSettingChanged = treeModel_->generatePreviewsWithTransformations()
             != settings.generatePreviewsWithTransformations;

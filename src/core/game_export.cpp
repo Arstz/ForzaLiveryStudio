@@ -41,8 +41,6 @@ constexpr int kMotorsportEntryCountOffset = 58;
 constexpr int kMotorsportEntriesOffset = 62;
 constexpr int kEarlyEntryCountOffset = 41;
 constexpr int kTaggedLiveryOverhead = 40;
-constexpr quint16 kEarlyXbox360LastShapeId = 2040;
-constexpr quint16 kLaterXbox360LastShapeId = 2240;
 constexpr quint16 kEnglishMtCentShapeId = 2633;
 constexpr quint16 kXbox360DecalFlag = 32768;
 constexpr int kMaskFlag = 64;
@@ -283,20 +281,44 @@ bool isExtendedLiverySection(const scene::Layer &layer) {
         && group.liverySectionSlot < kFH6SectionCount;
 }
 
+quint16 compatibleExportShape(quint16 shapeId, ExportGameVersion game) {
+    const auto catalogue = exportShapeCatalogue(game);
+    const quint16 id = detail::canonicalShapeId(canonicalEditorShapeId(shapeId));
+    const quint16 native = nativeShapeId(id);
+    const quint16 target = catalogueShapeId(catalogue, native);
+    if (target == 0 || (game == ExportGameVersion::Motorsport2023 && native == kEnglishMtCentShapeId)) {
+        return 0;
+    }
+
+    return target == id || matchingCatalogueShape(id, catalogue) == target ? target : 0;
+}
+
 bool incompatibleExportShape(const scene::Shape &shape, ExportGameVersion game) {
     if (shape.isRaster() || (shape.shapeId & kXbox360DecalFlag) != 0) {
         return false;
     }
-    const quint16 id = detail::canonicalShapeId(shape.shapeId);
-    const bool known = detail::isKnownShapeId(id);
-    if (isXbox360ExportGame(game)) {
-        const bool early = game == ExportGameVersion::Motorsport2 || game == ExportGameVersion::Motorsport3;
-        const quint16 last = early ? kEarlyXbox360LastShapeId : kLaterXbox360LastShapeId;
+    return compatibleExportShape(shape.shapeId, game) == 0;
+}
 
-        return !detail::isXbox360ExclusiveShapeId(id) && (!known || id > last);
+Matrix3 shapeBoundsAdjustment(quint16 sourceId, quint16 targetId) {
+    const QRectF source = catalogueShapeBounds(sourceId);
+    const QRectF target = catalogueShapeBounds(targetId);
+    if (!source.isValid() || !target.isValid()) {
+        return {};
     }
+    const double scaleX = source.width() / target.width();
+    const double scaleY = source.height() / target.height();
 
-    return !known || (game == ExportGameVersion::Motorsport2023 && id == kEnglishMtCentShapeId);
+    return affine(scaleX, 0.0, source.x() - target.x() * scaleX,
+                  0.0, scaleY, source.y() - target.y() * scaleY);
+}
+
+void replaceExportShape(scene::Shape &shape, quint16 replacement) {
+    const auto fit = catalogueRemapTransform(shape.shapeId, replacement);
+    const Matrix3 adjustment = fit ? *fit : shapeBoundsAdjustment(shape.shapeId, replacement);
+
+    shape.transform = decomposeTransform2D(detail::multiply(shape.transform.matrix(), adjustment));
+    shape.setVectorShape(replacement);
 }
 
 struct ExportLogoCatalog {
@@ -361,7 +383,7 @@ bool discardExportLayers(scene::Group &group, const Discard &discard, bool colla
     for (int index = static_cast<int>(group.children.size()) - 1; index >= 0; --index) {
         auto &child = *group.children[index];
         if (child.kind() == scene::LayerKind::Shape) {
-            const auto &shape = static_cast<const scene::Shape &>(child);
+            auto &shape = static_cast<scene::Shape &>(child);
             if (discard(shape, masked || shape.mask)) {
                 group.takeAt(index);
                 discarded = true;
@@ -743,6 +765,30 @@ quint64 exportMaskedLayerCount(const Project &project) {
     return count;
 }
 
+ShapeCatalogue exportShapeCatalogue(ExportGameVersion game) {
+    return shapeCatalogueForGame(exportGameCode(game));
+}
+
+bool exportSupportsShape(quint16 shapeId, ExportGameVersion game) {
+    return compatibleExportShape(shapeId, game) != 0;
+}
+
+quint16 suggestedExportShape(quint16 shapeId, ExportGameVersion game) {
+    if (const quint16 supported = compatibleExportShape(shapeId, game); supported != 0) {
+        return supported;
+    }
+    const auto catalogue = exportShapeCatalogue(game);
+    const quint16 id = detail::canonicalShapeId(shapeId);
+    for (const quint16 candidate : fittedCatalogueShapes(id, catalogue)) {
+        if (const quint16 supported = compatibleExportShape(candidate, game); supported != 0) {
+            return supported;
+        }
+    }
+    const quint16 suggestion = matchingCatalogueShape(id, catalogue);
+
+    return compatibleExportShape(suggestion, game);
+}
+
 quint64 exportIncompatibleLayerCount(const Project &project, ExportGameVersion game) {
     quint64 count = 0;
     if (project.root) {
@@ -765,7 +811,10 @@ ExportLayerWarnings exportLayerWarnings(const Project &project, ExportGameVersio
         const auto count = [&](const scene::Shape &shape, bool masked) {
             warnings.masks += unsupportedMasks && masked;
             warnings.logos += logos.incompatible(shape);
-            warnings.shapes += incompatibleExportShape(shape, game);
+            if (incompatibleExportShape(shape, game)) {
+                ++warnings.shapes;
+                ++warnings.incompatibleShapeIds[shape.shapeId];
+            }
         };
         for (const auto &child : project.root->children) {
             if (!bodySectionsOnly || !isExtendedLiverySection(*child)) {
@@ -792,14 +841,37 @@ bool prepareExportLayers(Project &project, ExportGameVersion game, const ExportL
             changed |= clearExportMasks(*project.root);
         }
     }
-    if (!choices.keepLogos || !choices.keepShapes) {
-        changed |= discardExportLayers(*project.root, [&](const scene::Shape &shape, bool) {
-            return (!choices.keepLogos && logos.incompatible(shape))
-                || (!choices.keepShapes && incompatibleExportShape(shape, game));
-        }, collapseSingletons);
-    }
+    const bool discarded = discardExportLayers(*project.root, [&](scene::Shape &shape, bool) {
+        if (!choices.keepLogos && logos.incompatible(shape)) {
+            return true;
+        }
+        if (shape.isRaster() || (shape.shapeId & kXbox360DecalFlag) != 0) {
+            return false;
+        }
+        quint16 replacement = compatibleExportShape(shape.shapeId, game);
+        if (replacement == 0) {
+            if (choices.keepShapes) {
+                return false;
+            }
+            if (!choices.remapShapes) {
+                return true;
+            }
+            const auto selected = choices.shapeRemappings.constFind(shape.shapeId);
+            replacement = selected == choices.shapeRemappings.cend()
+                ? suggestedExportShape(shape.shapeId, game) : compatibleExportShape(selected.value(), game);
+            if (replacement == 0) {
+                return true;
+            }
+        }
+        if (replacement != shape.shapeId) {
+            replaceExportShape(shape, replacement);
+            changed = true;
+        }
 
-    return changed;
+        return false;
+    }, collapseSingletons);
+
+    return changed || discarded;
 }
 
 QByteArray encodeGameLiveryPayload(const Project &project, ExportGameVersion game, const ExportLayerChoices &choices) {

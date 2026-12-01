@@ -1167,6 +1167,17 @@ void ShapesBrowserWidget::refreshCustomGroups() {
     refreshGrid();
 }
 
+void ShapesBrowserWidget::setShapeCatalogue(fls::ShapeCatalogue catalogue) {
+    if (shapeCatalogue_ == catalogue) {
+        return;
+    }
+    shapeCatalogue_ = catalogue;
+    populateCategories();
+    const int row = categoryOrder_.indexOf(currentCategory_);
+    categoriesList_->setCurrentRow(std::max(0, row));
+    refreshGrid();
+}
+
 void ShapesBrowserWidget::populateCategories() {
     categories_.clear();
     categoryOrder_.clear();
@@ -1176,8 +1187,7 @@ void ShapesBrowserWidget::populateCategories() {
     categories_.insert(QString::fromLatin1(kFavouritesCategory), {});
     categories_.insert(QString::fromLatin1(kCustomCategory), {});
 
-    QVector<int> ids = geometry_.shapeIds();
-    std::sort(ids.begin(), ids.end());
+    const QVector<int> ids = fls::catalogueShapeIds(shapeCatalogue_);
     for (int shapeId : ids) {
         const ShapeGeometry *shape = geometry_.shape(shapeId);
         if (shape == nullptr) {
@@ -1299,10 +1309,8 @@ void ShapesBrowserWidget::refreshGrid() {
         }
     }
 
-    QVector<int> searchIds = searching ? geometry_.shapeIds() : categoryShapeIds(currentCategory_);
-    if (searching) {
-        std::sort(searchIds.begin(), searchIds.end());
-    }
+    const QVector<int> searchIds = searching
+        ? fls::catalogueShapeIds(shapeCatalogue_) : categoryShapeIds(currentCategory_);
 
     QVector<int> filtered;
     for (int shapeId : searchIds) {
@@ -1315,9 +1323,12 @@ void ShapesBrowserWidget::refreshGrid() {
             continue;
         }
         const QString name = nameForShape(shapeId, *shape);
-        const QString haystack = QStringLiteral("%1 0x%2 %3")
+        const quint16 native = fls::nativeShapeId(static_cast<quint16>(shapeId));
+        const QString haystack = QStringLiteral("%1 0x%2 %3 0x%4 %5")
                                      .arg(shapeId)
                                      .arg(shapeId, 4, 16, QLatin1Char('0'))
+                                     .arg(native)
+                                     .arg(native, 4, 16, QLatin1Char('0'))
                                      .arg(name)
                                      .toLower();
         if (haystack.contains(query)) {
@@ -1465,7 +1476,9 @@ QVector<int> ShapesBrowserWidget::categoryShapeIds(const QString &category) cons
         QVector<int> ids;
         ids.reserve(favourites_.size());
         for (int shapeId : favourites_) {
-            if (geometry_.shape(shapeId) != nullptr) {
+            if (geometry_.shape(shapeId) != nullptr
+                && fls::catalogueShapeId(shapeCatalogue_,
+                    fls::nativeShapeId(static_cast<quint16>(shapeId))) == shapeId) {
                 ids.push_back(shapeId);
             }
         }
@@ -1479,6 +1492,7 @@ QVector<int> ShapesBrowserWidget::categoryShapeIds(const QString &category) cons
 }
 
 QString ShapesBrowserWidget::categoryNameForShape(int shapeId, const ShapeGeometry &geometry) const {
+    shapeId = fls::nativeShapeId(static_cast<quint16>(shapeId));
     const QString fontSection = fontSectionForShape(shapeId);
     if (!fontSection.isEmpty()) {
         return fontSection;
@@ -1509,9 +1523,9 @@ QSet<int> ShapesBrowserWidget::loadFavourites() const {
     const QString value = settings().value(QString::fromLatin1(kFavouritesSettingsKey), QString()).toString();
     for (const QString &part : value.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         bool ok = false;
-        const int shapeId = part.toInt(&ok);
+        const quint16 shapeId = part.toUShort(&ok);
         if (ok) {
-            result.insert(shapeId);
+            result.insert(fls::canonicalEditorShapeId(shapeId));
         }
     }
     return result;

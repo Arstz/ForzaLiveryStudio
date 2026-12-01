@@ -41,6 +41,7 @@ constexpr int kSpoilerLimit = 100;
 constexpr int kSpoilerSlot = kBodyLiverySectionCount - 1;
 constexpr int kProfileIdSize = 8;
 constexpr int kGroupMaskFlag = 64;
+constexpr quint16 kDecalFlag = 32768;
 constexpr char kMotorsport2LiveryMagic[] = "lvry";
 constexpr quint32 kMotorsport2Version = 7;
 constexpr int kTagSize = 4;
@@ -104,6 +105,11 @@ VinylShape readShape(BinaryCursor &cursor, VinylFormat format) {
     VinylShape shape;
     shape.absPos = cursor.position();
     shape.shapeId = cursor.u16();
+    if ((shape.shapeId & kDecalFlag) != 0) {
+        shape.isLogo = true;
+        shape.logoId = shape.shapeId;
+        shape.rasterId = shape.shapeId & (kDecalFlag - 1);
+    }
     shape.rotation = compact ? cursor.u16() * kMotorsport2RotationStep : cursor.f32();
     shape.posX = compact ? readSignedShort(cursor) * kMotorsport2PositionStep : cursor.f32();
     shape.posY = compact ? readSignedShort(cursor) * kMotorsport2PositionStep : cursor.f32();

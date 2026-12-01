@@ -184,9 +184,11 @@ Unsupported records can retain structural occupancy without becoming editable
 scene layers.
 
 A shape identifier with its high bit set represents a raster logo. The remaining
-bits identify the raster descriptor. The section counter can assign a logical
-weight greater than one to a physical logo placement; the decoder derives that
-weight from the section metadata before building the final scene.
+bits identify the raster descriptor. The decoder also imports legacy logo
+records from verified child spans. Their artwork comes from the source game's
+decal catalog. The section counter can assign a logical weight greater than one
+to a physical logo placement; the decoder derives that weight from the section
+metadata before building the final scene.
 
 ## Livery Information
 
@@ -324,10 +326,9 @@ paint directly after its length-delimited artwork; later formats frame these
 blocks with `yrvl` tags. FH2, FH3, FM5, FM6, and FM7 use bare `01` shape markers in embedded
 artwork. Their populated sections use seventeen-byte boundary frames. The
 metadata-guided recovery walk can supply virtual terminal padding when physical
-framing is incomplete. Legacy formats without editable logo semantics retain
-opaque records as physical occupancy during decoding and omit them from export.
-Their group frames can contain an unmarked sixteen-byte transform followed by
-a control byte and markerless group header. The decoder resolves this layout
+framing is incomplete. Export filters logos according to the destination
+profile. Legacy group frames can contain an unmarked sixteen-byte transform
+followed by a control byte and markerless group header. The decoder resolves this layout
 before treating an arbitrary float byte as an opaque transform lead.
 Livery information versions 5 through 7 contain a counted table of seven-byte
 entries before the artwork length. Versions 6 and 7 place a state byte before

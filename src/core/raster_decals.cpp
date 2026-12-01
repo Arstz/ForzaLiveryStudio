@@ -133,6 +133,12 @@ QVector<quint32> RasterDecalPack::ids(const QString &game) const {
 }
 
 quint32 RasterDecalPack::textureKey(quint32 id, const QString &game) const {
+    if (game == QStringLiteral("FM4FH1")) {
+        const quint32 motorsport = textureKey(id, QStringLiteral("FM4"));
+        const quint32 horizon = textureKey(id, QStringLiteral("FH1"));
+
+        return motorsport == horizon ? motorsport : 0;
+    }
     const auto logos = games_.constFind(game.isEmpty() ? kDefaultGame : game);
 
     return logos == games_.cend() ? 0 : logos->value(id);

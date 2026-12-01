@@ -5,6 +5,7 @@
 #include "layer.h"
 #include "livery_codec.h"
 #include "project_codec.h"
+#include "raster_decals.h"
 #include "vinyl_decoder.h"
 #include "vinyl_flattener.h"
 #include "vinyl_framing.h"
@@ -392,6 +393,160 @@ void testMotorsport2FlattenedPlacement() {
     }
 }
 
+void testShapeCatalogueRemapping(const QString &directory) {
+    using Catalogue = fls::ShapeCatalogue;
+    using Game = fls::ExportGameVersion;
+    constexpr quint16 fm2Hexagon = 30136;
+    constexpr quint16 fm2Tribal = 30833;
+    require(fls::catalogueShapeId(Catalogue::Motorsport2, 136) == fm2Hexagon
+        && fls::nativeShapeId(fm2Hexagon) == 136
+        && fls::catalogueShapeId(Catalogue::XboxOnePc, 136) == 136,
+        "FM2 shape variants must have distinct editor IDs and use native wire IDs");
+    require(!fls::exportSupportsShape(136, Game::Motorsport2)
+        && !fls::exportSupportsShape(fm2Hexagon, Game::Horizon6)
+        && fls::exportSupportsShape(fm2Hexagon, Game::Motorsport2),
+        "shape compatibility must use geometry as well as the wire ID");
+
+    fls::Project source;
+    for (const quint16 id : {quint16(101), fm2Hexagon, fm2Tribal}) {
+        auto shape = makeShape(id);
+        shape->x = 0;
+        shape->y = 0;
+        shape->rotation = 0;
+        shape->setVectorShape(id);
+        source.root->append(std::move(shape));
+    }
+    const auto warnings = fls::exportLayerWarnings(source, Game::Horizon6);
+    require(warnings.shapes == 2 && warnings.incompatibleShapeIds.value(fm2Hexagon) == 1
+        && warnings.incompatibleShapeIds.value(fm2Tribal) == 1,
+        "remapping rows identify incompatible editor shapes");
+
+    auto discarded = source;
+    fls::prepareExportLayers(discarded, Game::Horizon6, {});
+    require(discarded.root->children.size() == 1, "Discard must drop even geometrically equivalent alternatives");
+
+    fls::ExportLayerChoices remap;
+    remap.remapShapes = true;
+    auto suggested = source;
+    fls::prepareExportLayers(suggested, Game::Horizon6, remap);
+    require(suggested.root->children.size() == 2
+        && static_cast<const fls::scene::Shape &>(*suggested.root->children.back()).shapeId == 813,
+        "Remap must use a verified different ID and discard shapes without a match");
+
+    auto manual = source;
+    remap.shapeRemappings.insert(fm2Hexagon, 102);
+    remap.shapeRemappings.insert(fm2Tribal, 0);
+    fls::prepareExportLayers(manual, Game::Horizon6, remap);
+    require(manual.root->children.size() == 2
+        && static_cast<const fls::scene::Shape &>(*manual.root->children.back()).shapeId == 102,
+        "an explicit remapping or discard overrides the proposed match");
+    require(!fls::prepareExportLayers(manual, Game::Horizon6, remap),
+        "preparing remapped artwork again must preserve the replacements");
+
+    const auto saved = fls::decodeProjectDocument(fls::encodeProjectDocument(source));
+    require(static_cast<const fls::scene::Shape &>(*saved.root->children[1]).shapeId == fm2Hexagon
+        && static_cast<const fls::scene::Shape &>(*saved.root->children[2]).shapeId == fm2Tribal,
+        "project files must preserve catalogue variants");
+
+    const QString output = QDir(directory).filePath(QStringLiteral("catalogue.livgroup"));
+    fls::exportXbox360Asset(source, output, Game::Motorsport2);
+    const QByteArray bytes = readFile(output);
+    const auto wire = fls::flattenGroup(fls::detail::readXbox360Group(bytes));
+    require(wire.size() == 3 && wire[1].shapeId == 136 && wire[2].shapeId == 833,
+        "FM2 export must strip catalogue IDs from the wire");
+    const auto imported = fls::importCGroupNestedData(bytes, {}, QStringLiteral("catalogue"));
+    require(static_cast<const fls::scene::Shape &>(*imported.root->children[1]).shapeId == fm2Hexagon
+        && static_cast<const fls::scene::Shape &>(*imported.root->children[2]).shapeId == fm2Tribal,
+        "FM2 import must restore the catalogue variants");
+}
+
+void testCorrectedXbox360Frames() {
+    using Catalogue = fls::ShapeCatalogue;
+    using Game = fls::ExportGameVersion;
+    for (const quint16 id : {113, 114, 115, 116, 117}) {
+        require(fls::catalogueShapeId(Catalogue::Motorsport3, id) == id
+            && fls::catalogueShapeId(Catalogue::Motorsport4Horizon1, id) == id,
+            "equivalent triangle-list geometry must reuse the shared shape ID");
+    }
+    const quint16 xbox360ForzaLogo = fls::catalogueShapeId(Catalogue::Motorsport3, 833);
+    require(xbox360ForzaLogo != 0 && xbox360ForzaLogo != 833
+        && fls::catalogueShapeId(Catalogue::Motorsport4Horizon1, 833) == xbox360ForzaLogo,
+        "identical legacy meshes must share a variant across catalogues");
+
+    fls::Project oldProject;
+    auto frame = makeShape(0);
+    frame->shapeId = 32113;
+    oldProject.root->append(std::move(frame));
+    const auto migrated = fls::decodeProjectDocument(fls::encodeProjectDocument(oldProject));
+    const auto &shape = static_cast<const fls::scene::Shape &>(*migrated.root->children.front());
+    require(shape.shapeId == 113 && fls::exportSupportsShape(shape.shapeId, Game::Horizon6),
+        "saved prefixed frame IDs must resolve to their corrected shared geometry");
+}
+
+void testFittedShapeRemapping(const QString &directory) {
+    using Game = fls::ExportGameVersion;
+    constexpr quint16 modern = 103;
+    constexpr quint16 fm2 = 30103;
+    const std::array<QPointF, 3> modernVertices{{
+        {-64.00548, -55.43041}, {64.00554, -55.43041}, {0.00003, 55.43039},
+    }};
+    const std::array<QPointF, 3> fm2Vertices{{
+        {-63.82904, -63.82904}, {63.82904, -63.82904}, {0.29550, 63.82904},
+    }};
+    require(fls::suggestedExportShape(modern, Game::Motorsport2) == fm2
+        && fls::suggestedExportShape(fm2, Game::Horizon6) == modern,
+        "triangle equivalents must be suggested in both directions");
+    require(fls::suggestedExportShape(32065, Game::Horizon6) == 2225
+        && fls::suggestedExportShape(2225, Game::Motorsport4) == 32065,
+        "close geometry variants must also be suggested in both directions");
+
+    fls::Project source;
+    auto group = std::make_unique<fls::scene::Group>();
+    group->x = 19;
+    group->rotation = 14;
+    group->scaleX = 1.3;
+    auto layer = makeShape(3);
+    layer->setVectorShape(modern);
+    layer->rotation = 27;
+    layer->scaleX = -0.8;
+    layer->skew = 0.37;
+    group->append(std::move(layer));
+    const auto authored = static_cast<const fls::scene::Shape &>(*group->children.front()).worldMatrix();
+    source.root->append(std::move(group));
+
+    const auto apply = [](const fls::Matrix3 &matrix, const QPointF &point) {
+        return QPointF(matrix.m[0][0] * point.x() + matrix.m[0][1] * point.y() + matrix.m[0][2],
+                       matrix.m[1][0] * point.x() + matrix.m[1][1] * point.y() + matrix.m[1][2]);
+    };
+    const auto checkVertices = [&](const fls::Matrix3 &placed, double tolerance) {
+        for (size_t index = 0; index < fm2Vertices.size(); ++index) {
+            const QPointF difference = apply(placed, fm2Vertices[index]) - apply(authored, modernVertices[index]);
+            require(std::hypot(difference.x(), difference.y()) < tolerance,
+                "fitted replacement moved a triangle vertex in world coordinates");
+        }
+    };
+
+    fls::ExportLayerChoices remap;
+    remap.remapShapes = true;
+    auto prepared = source;
+    require(fls::prepareExportLayers(prepared, Game::Motorsport2, remap), "fitted remap must change the export copy");
+    QVector<const fls::scene::Shape *> shapes;
+    collectShapes(*prepared.root, shapes);
+    require(shapes.size() == 1 && shapes.front()->shapeId == fm2, "fitted remap must select the FM2 triangle");
+    checkVertices(shapes.front()->worldMatrix(), 0.002);
+    require(!fls::prepareExportLayers(prepared, Game::Motorsport2, remap), "fitted remap must apply only once");
+
+    const auto output = QDir(directory).filePath(QStringLiteral("fitted-triangle.livgroup"));
+    fls::exportXbox360Asset(source, output, Game::Motorsport2, nullptr, remap);
+    const auto wire = fls::flattenGroup(fls::detail::readXbox360Group(readFile(output)));
+    require(wire.size() == 1 && wire.front().shapeId == modern, "fitted remap must write the native triangle ID");
+    const auto imported = fls::importCGroupNested(output);
+    shapes.clear();
+    collectShapes(*imported.root, shapes);
+    require(shapes.size() == 1 && shapes.front()->shapeId == fm2, "FM2 round-trip must load the fitted triangle");
+    checkVertices(shapes.front()->worldMatrix(), 0.09);
+}
+
 void testXbox360Assets(const QString &root) {
     using Game = fls::ExportGameVersion;
     using Kind = fls::Xbox360FileKind;
@@ -487,6 +642,45 @@ void testXbox360Assets(const QString &root) {
         }
         require(rejected, "Xbox 360 authentication rejects modified files");
     }
+}
+
+void testXbox360RasterDecals() {
+    using Game = fls::ExportGameVersion;
+    using Catalogue = fls::ShapeCatalogue;
+    constexpr quint32 decalId = 378;
+    constexpr quint16 wireId = 33146;
+    auto livery = makeLivery(fls::kBodyLiverySectionCount);
+    auto &section = static_cast<fls::scene::Group &>(*livery.root->children.front());
+    auto &original = static_cast<fls::scene::Shape &>(*section.children.front());
+    original.setRasterShape(decalId, 256, 256, QStringLiteral("FM3"));
+
+    const QByteArray raw = fls::encodeGameLiveryPayload(livery, Game::Motorsport3);
+    const auto decoded = fls::detail::readXbox360Livery(raw);
+    const auto &record = std::get<fls::VinylShape>(decoded.sections.front().subtree.items.front().value);
+    require(record.isLogo && record.shapeId == wireId && record.logoId == wireId && record.rasterId == decalId,
+        "Xbox 360 raster records must preserve the wire flag and expose the decal ID");
+    require(decoded.sectionCounts == QVector<int>(fls::kBodyLiverySectionCount, 1),
+        "raster decal records must count as one shape");
+
+    const auto checkImport = [&](Catalogue catalogue, const QString &sourceGame, const QString &rasterGame) {
+        const auto project = fls::importCLiveryData(raw, {}, QStringLiteral("Decal"), catalogue, sourceGame);
+        const auto &group = static_cast<const fls::scene::Group &>(*project.root->children.front());
+        const auto &shape = static_cast<const fls::scene::Shape &>(*group.children.front());
+        require(shape.isRaster() && shape.rasterId == decalId && shape.rasterGame == rasterGame
+            && shape.rasterWidth == 256 && shape.rasterHeight == 256 && shape.sourceLogoId == wireId
+            && fls::sharedRasterDecals().textureKey(decalId, rasterGame) != 0,
+            "native decal must resolve against the selected game's texture catalogue");
+        return project;
+    };
+    const auto fm3 = checkImport(Catalogue::Motorsport3, {}, QStringLiteral("FM3"));
+    const auto &pack = fls::sharedRasterDecals();
+    require(pack.textureKey(decalId, QStringLiteral("FM3")) != pack.textureKey(decalId, QStringLiteral("FH6")),
+        "the regression fixture must have distinct source and destination textures");
+    require(fls::exportLayerWarnings(fm3, Game::Motorsport3).logos == 0
+        && fls::exportLayerWarnings(fm3, Game::Horizon6).logos == 1,
+        "export compatibility must use the source decal texture");
+    checkImport(Catalogue::Motorsport4Horizon1, QStringLiteral("FM4"), QStringLiteral("FM4"));
+    checkImport(Catalogue::Motorsport4Horizon1, {}, QStringLiteral("FM4FH1"));
 }
 
 void testXbox360Samples(const QString &root, const QString &output) {
@@ -1502,12 +1696,16 @@ int main(int argc, char *argv[]) {
         testGroups(temporary.path());
         qInfo() << "Testing Xbox 360 assets";
         testXbox360Assets(temporary.path());
+        testXbox360RasterDecals();
         qInfo() << "Testing discarded masks";
         testDiscardedMasks(temporary.path());
         testDiscardedLegacyLiveryGroups(temporary.path());
         qInfo() << "Testing destination shape compatibility";
         testIncompatibleShapes(temporary.path());
         testExportWarningChoices();
+        testShapeCatalogueRemapping(temporary.path());
+        testCorrectedXbox360Frames();
+        testFittedShapeRemapping(temporary.path());
         qInfo() << "Testing sparse sections, bounds, and blocks";
         testBoundsAndBlocks(temporary.path());
         if (app.arguments().size() == 3 && app.arguments()[1] == QStringLiteral("--samples")) {
