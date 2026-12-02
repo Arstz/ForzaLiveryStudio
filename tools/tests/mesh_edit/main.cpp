@@ -1,5 +1,6 @@
 #include "mesh_edit.h"
 #include "project_canvas.h"
+#include "project_canvas_internal.h"
 #include "editor_state.h"
 #include "project_codec.h"
 
@@ -146,18 +147,29 @@ void canvasEditing(bool transformed) {
     const auto inverse = world.inverted();
     gui::CanvasCamera camera;
     camera.setViewBounds(world.mapRect(QRectF(0, 0, 200, 100)));
-    camera.recompute({28, 28}, canvas.width() - 28, canvas.height() - 28);
+    const double rulerExtent = gui::pc_detail::kRulerExtent;
+    camera.recompute({rulerExtent, rulerExtent}, canvas.width() - rulerExtent, canvas.height() - rulerExtent);
     const auto screen = [&](const QPointF &local) { return camera.worldToScreen(world.map(local)); };
     const auto localDelta = [&](const QPointF &delta) { return inverse.map(delta) - inverse.map(QPointF()); };
     const auto click = [&](const QPointF &position, Qt::KeyboardModifiers modifiers = {}) {
         mouse(canvas, QEvent::MouseButtonPress, position, Qt::LeftButton, Qt::LeftButton, modifiers);
         mouse(canvas, QEvent::MouseButtonRelease, position, Qt::LeftButton, Qt::NoButton, modifiers);
     };
+    int geometryChanges = 0;
+    QObject::connect(&state, &gui::EditorState::projectGeometryChanged, &canvas, [&] { ++geometryChanges; });
     const auto drag = [&](const QPointF &start, const QPointF &delta) {
+        const auto before = current();
         const auto end = start + camera.worldToScreen(delta) - camera.worldToScreen(QPointF());
+        const int previousChanges = geometryChanges;
         mouse(canvas, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        mouse(canvas, QEvent::MouseMove, (start + end) / 2.0, Qt::NoButton, Qt::LeftButton);
         mouse(canvas, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+        QApplication::processEvents();
+        require(current() == before && geometryChanges == previousChanges,
+                "Mouse movement must leave the committed mesh intact");
         mouse(canvas, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+        require(geometryChanges == previousChanges + (current() != before),
+                "Each completed mesh drag must refresh project geometry once");
     };
     const auto undo = [&]() {
         gui::EditorCommand command;

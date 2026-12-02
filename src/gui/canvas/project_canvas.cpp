@@ -1071,6 +1071,7 @@ void ProjectCanvas::releaseSavedFigure() {
     }
     finishMeshEdit();
     meshEdit_ = {};
+    meshOverlayCache_ = {};
     PathInteraction &previous = savedFigurePath();
     auto &draft = pathFigureKind_ == fls::scene::ContourPathKind::Lining ? liningDraft_ : penDraft_;
     const auto &cancel = pathFigureKind_ == fls::scene::ContourPathKind::Lining
@@ -1105,6 +1106,9 @@ void ProjectCanvas::reloadPathFigure() {
         return;
     }
     if (const auto *mesh = dynamic_cast<const fls::scene::Mesh *>(figure)) {
+        if (meshEdit_.before && *meshEdit_.before != mesh->data) finishMeshEdit(true);
+        meshOverlayCache_.dirty = true;
+        meshOverlayCache_.topologyChanged = true;
         for (auto vertex = meshEdit_.vertices.begin(); vertex != meshEdit_.vertices.end();) {
             if (*vertex >= mesh->data.vertices.size()) vertex = meshEdit_.vertices.erase(vertex);
             else ++vertex;

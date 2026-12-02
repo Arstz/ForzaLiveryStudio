@@ -97,6 +97,30 @@ void geometry() {
             "Splitting a closed cubic changed its area");
 }
 
+void contourEdits() {
+    const auto corners = [](std::initializer_list<QPointF> positions) {
+        QVector<gui::PenPoint> points;
+        for (const auto &position : positions) points.push_back({position, gui::PenPointKind::Hard});
+        return points;
+    };
+    QVector<gui::PenLoop> loops{
+        {corners({{0, 0}, {10, 0}, {10, 10}, {0, 10}}), gui::PenLoopKind::Outer},
+        {corners({{2, 2}, {4, 2}, {4, 4}, {2, 4}}), gui::PenLoopKind::Cutout}
+    };
+    QVector<gui::PenPathCache> geometry;
+    const auto validate = [&] { return gui::buildPenContour(loops, gui::kDefaultPenContourFlatness, {}, &geometry); };
+
+    require(validate().valid(), "The cutout must start inside the Pen contour");
+    loops[1].points[1].position.setX(12);
+    require(validate().crossings.size() == 2, "An edited cutout must report both boundary crossings");
+    loops[1].points[1].position.setX(4);
+    require(validate().valid(), "Restoring the cutout must clear the crossings");
+    loops[0].points[2].position = {-1, 5};
+    const auto crossed = validate();
+    require(crossed.crossings.size() == 1 && geometry[0].path() == gui::penPath(loops[0].points),
+            "Moving an outer anchor must update the cached path and report its crossing");
+}
+
 QImage raster(const QPainterPath &path, QSize size) {
     QImage image(size, QImage::Format_ARGB32);
     image.fill(Qt::white);
@@ -667,6 +691,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         geometry();
+        contourEdits();
         masks(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{});
         realBucketMask();
         outwardMouthFit();

@@ -29,6 +29,21 @@ using PenBoundarySegment = FillBoundarySegment;
 QVector<PenBoundarySegment> penSegments(const QVector<PenPoint> &points, bool closed = true);
 void splitCurvedHardSpans(QVector<PenPoint> &points);
 QPainterPath penPath(const QVector<PenPoint> &points, bool closed = true);
+
+class PenPathCache {
+public:
+    bool update(const QVector<PenPoint> &points, bool closed);
+    const QPainterPath &path() const;
+    const QVector<PenBoundarySegment> &segments() const { return segments_; }
+
+private:
+    QVector<PenPoint> points_;
+    QVector<PenBoundarySegment> segments_;
+    mutable QPainterPath path_;
+    mutable bool pathDirty_ = false;
+    bool closed_ = false;
+};
+
 void materializePenHandles(QVector<PenPoint> &points, bool closed = true);
 void transformPenPoint(PenPoint &point, const QTransform &transform);
 void insertPenAnchor(QVector<PenPoint> &points, int insertIndex, const QPointF &nearPoint);
@@ -88,7 +103,8 @@ inline constexpr double kDefaultPenContourFlatness = 0.01;
 PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance = kDefaultPenContourFlatness,
                            const std::function<void()> &checkpoint = {});
 PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance = kDefaultPenContourFlatness,
-                           const std::function<void()> &checkpoint = {});
+                           const std::function<void()> &checkpoint = {},
+                           QVector<PenPathCache> *geometry = nullptr);
 PenPrimitive buildPenPrimitive(int shapeId, const ShapeGeometry &geometry);
 QVector<PenPrimitive> buildPenPrimitiveCatalog(const ShapeGeometryStore &geometry,
                                                int firstShapeId = 101,

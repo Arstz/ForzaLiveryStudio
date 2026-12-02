@@ -223,24 +223,13 @@ private:
         bool raster = false;
     };
 
-    struct CachedPenSegment {
-        PenBoundarySegment segment;
-        int insertIndex = -1;
-    };
-
-    struct CachedPenLoop {
-        QPainterPath path;
-        QPainterPath openPath;
-        QVector<CachedPenSegment> segments;
-        int loopIndex = -1;
-    };
-
     struct PenGeometryCache {
         QPainterPath worldPath;
         QPainterPath completedWorldPath;
         QPainterPath screenPath;
         QPainterPath completedScreenPath;
-        QVector<CachedPenLoop> loops;
+        QVector<PenPathCache> loops;
+        PenPathCache preview;
         QTransform screenCamera;
         quint64 screenRevision = std::numeric_limits<quint64>::max();
         quint64 revision = std::numeric_limits<quint64>::max();
@@ -294,8 +283,22 @@ private:
         MeshEditHit hover;
         MeshEditHit drag;
         QPointF startWorld;
+        QPointF delta;
         QTransform inverse;
         std::optional<fls::scene::MeshData> before;
+        std::optional<fls::scene::MeshData> preview;
+        bool previewDirty = false;
+    };
+
+    struct MeshOverlayCache {
+        MeshEditEdgeCache geometry;
+        QVector<QPainterPath> fills;
+        QPainterPath boundaries;
+        QPainterPath screenBoundaries;
+        QTransform screenMatrix;
+        bool dirty = true;
+        bool topologyChanged = true;
+        bool projectionDirty = true;
     };
 
     struct EntryStart {
@@ -557,11 +560,13 @@ private:
     bool meshEditActive() const;
     bool meshVisible() const;
     bool meshEditable() const;
+    const MeshOverlayCache &meshOverlayGeometry(const fls::scene::MeshData &data) const;
     MeshEditHit meshPointAtScreen(const QPointF &point, bool includeEdges = true) const;
     void refreshMeshHover(const QPointF &point);
     bool storeMeshData(fls::scene::MeshData data);
     bool handleMeshPress(QMouseEvent *event);
     bool handleMeshMove(QMouseEvent *event);
+    void refreshMeshPreview();
     bool handleMeshRelease(QMouseEvent *event);
     void finishMeshEdit(bool cancel = false);
     bool handleMeshKey(KeyInteraction interaction);
@@ -666,6 +671,7 @@ private:
     PathInteraction pen_;
     QString pathFigureId_;
     MeshInteraction meshEdit_;
+    mutable MeshOverlayCache meshOverlayCache_;
     std::optional<PathInteractionState> penDraft_;
     std::optional<PathInteractionState> liningDraft_;
     fls::scene::ContourPathKind pathFigureKind_ = fls::scene::ContourPathKind::Pen;

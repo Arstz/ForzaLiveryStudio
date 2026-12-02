@@ -599,7 +599,6 @@ bool PenTool::handleMove(QMouseEvent *event) {
                 other = -handle * (QLineF({}, other).length() / n);
         }
     }
-    c.invalidatePenGeometryCache();
     c.validatePenInteraction();
     c.refreshPenInteractionHint(event->position(), event->modifiers());
     c.updateCursorForPoint(event->position());
@@ -685,6 +684,9 @@ bool PenTool::handleDoubleClick(QMouseEvent *event) {
 }
 
 Qt::CursorShape PenTool::idleCursorShape(const QPointF &point) const {
+    if (canvas_.pen_.dragPoint >= 0 && !canvas_.pen_.anchorPressScreen) {
+        return Qt::SizeAllCursor;
+    }
     if (canvas_.pen_.closed
         && (QGuiApplication::keyboardModifiers() & Qt::AltModifier)
         && canvas_.pen_.cutoutClosed) {

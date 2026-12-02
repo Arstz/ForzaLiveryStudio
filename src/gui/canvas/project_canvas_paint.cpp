@@ -40,14 +40,17 @@ QPainterPath ProjectCanvas::penPreviewPath(bool closeToStart) const {
     if (closeToStart && activePoints.size() >= 3) {
         return penGeometryCache().worldPath;
     }
+    auto &previewCache = penGeometryCache_.preview;
     if (pen_.anchorPressScreen || (options_.autoAdjustNewPenHandles
         && (activePoints.isEmpty() || pen_.hoverWorld == activePoints.back().position))) {
-        return penPath(activePoints, false);
+        previewCache.update(activePoints, false);
+    } else {
+        auto preview = activePoints;
+        preview.push_back({pen_.hoverWorld, PenPointKind::Soft});
+        previewCache.update(preview, false);
     }
-    auto preview = activePoints;
-    preview.push_back({pen_.hoverWorld, PenPointKind::Soft});
-    QPainterPath path = penPath(preview, false);
-    return path;
+
+    return previewCache.path();
 }
 
 void ProjectCanvas::drawContourFigures(QPainter &painter) {

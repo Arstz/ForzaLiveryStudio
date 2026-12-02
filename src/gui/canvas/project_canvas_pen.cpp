@@ -60,42 +60,33 @@ const ProjectCanvas::PenGeometryCache &ProjectCanvas::penGeometryCache() const {
         return penGeometryCache_;
     }
 
-    PenGeometryCache cache;
+    auto &cache = penGeometryCache_;
     cache.revision = penGeometryRevision_;
+    cache.worldPath = {};
+    cache.completedWorldPath = {};
     cache.worldPath.setFillRule(Qt::OddEvenFill);
     cache.completedWorldPath.setFillRule(Qt::OddEvenFill);
+    cache.loops.resize(pen_.cutouts.size() + 1);
     const bool drawingCutout = pen_.closed && !pen_.cutoutClosed;
     const auto appendLoop = [&cache, drawingCutout,
                              activeCutout = pen_.activeCutout](
                                 const QVector<PenPoint> &points,
                                 int loopIndex) {
-        if (points.isEmpty()) {
-            return;
-        }
-        CachedPenLoop loop;
-        loop.loopIndex = loopIndex;
-        loop.openPath = penPath(points, false);
-        if (points.size() < 3) {
-            cache.loops.push_back(std::move(loop));
-            return;
-        }
-        loop.path = penPath(points);
-        const auto segments = penSegments(points);
-        for (int i = 0; i < segments.size(); ++i)
-            loop.segments.push_back({segments[i], i + 1});
-        cache.worldPath.addPath(loop.path);
+        auto &loop = cache.loops[loopIndex + 1];
+        loop.update(points, points.size() >= 3);
+        if (points.size() < 3) return;
+        cache.worldPath.addPath(loop.path());
         if (!drawingCutout || loopIndex != activeCutout) {
-            cache.completedWorldPath.addPath(loop.path);
+            cache.completedWorldPath.addPath(loop.path());
         }
-        cache.loops.push_back(std::move(loop));
     };
 
     appendLoop(pen_.points, -1);
     for (int loopIndex = 0; loopIndex < pen_.cutouts.size(); ++loopIndex) {
         appendLoop(pen_.cutouts[loopIndex], loopIndex);
     }
-    penGeometryCache_ = std::move(cache);
-    return penGeometryCache_;
+
+    return cache;
 }
 
 const QPainterPath &ProjectCanvas::penScreenPath() const {
@@ -160,9 +151,12 @@ void ProjectCanvas::rebuildPenHitCache() const {
                      loopIndex != pen_.activeCutout || pen_.cutoutClosed);
     }
 
-    for (const CachedPenLoop &loop : penGeometryCache().loops) {
-        for (const CachedPenSegment &cachedSegment : loop.segments) {
-            const PenBoundarySegment &segment = cachedSegment.segment;
+    const auto &loops = penGeometryCache().loops;
+    for (int loop = 0; loop < loops.size(); ++loop) {
+        const auto &segments = loops[loop].segments();
+        if (segments.size() < 3) continue;
+        for (int index = 0; index < segments.size(); ++index) {
+            const auto &segment = segments[index];
             const int samples = segment.curved ? kCurveHitSamples : 1;
             QPointF previousWorld = segment.start;
             QPointF previousScreen = matrix.map(previousWorld);
@@ -173,8 +167,7 @@ void ProjectCanvas::rebuildPenHitCache() const {
                 const int edgeIndex = cache.edges.size();
                 cache.edges.push_back({previousScreen, nextScreen,
                                        previousWorld, nextWorld,
-                                       cachedSegment.insertIndex,
-                                       loop.loopIndex});
+                                       index + 1, loop - 1});
                 const QRectF bounds = QRectF(previousScreen, nextScreen)
                                           .normalized()
                                           .adjusted(-kPenEditRadius,
@@ -456,6 +449,7 @@ QVector<PenLoop> ProjectCanvas::currentPenLoops() const {
 }
 
 void ProjectCanvas::validatePenInteraction() {
+    invalidatePenGeometryCache();
     pen_.crossings.clear();
     pen_.error.clear();
     if (!pen_.closed || !pen_.cutoutClosed) {
@@ -465,7 +459,7 @@ void ProjectCanvas::validatePenInteraction() {
     for (auto &cutout : pen_.cutouts)
         materializePenHandles(cutout);
     const double worldPerPixel = 1.0 / std::max(camera_.scale(), 1e-8);
-    const PenContour contour = buildPenContour(currentPenLoops(), worldPerPixel * 0.25);
+    const PenContour contour = buildPenContour(currentPenLoops(), worldPerPixel * 0.25, {}, &penGeometryCache_.loops);
     if (!contour.valid()) {
         pen_.crossings = contour.crossings;
         pen_.error = contour.error.isEmpty()

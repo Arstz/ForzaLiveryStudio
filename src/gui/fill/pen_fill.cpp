@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 
 namespace gui {
@@ -19,6 +20,8 @@ using fill_geometry::pathArea;
 constexpr double kEpsilon = 1e-8;
 constexpr double kIntersectionRoundoffFactor = 64.0;
 constexpr int kCurveSamples = 32;
+constexpr double kMinimumCurveCrossingSamples = 8.0;
+constexpr double kMaximumCurveCrossingSamples = 128.0;
 constexpr int kSquareShapeId = 101;
 constexpr int kCircleShapeId = 102;
 constexpr int kTriangleShapeId = 103;
@@ -239,6 +242,7 @@ bool lineIntersection(const QPointF &a,
     const QLineF first(a, b);
     const QLineF second(c, d);
     const auto result = first.intersects(second, intersection);
+    if (result != QLineF::NoIntersection) return result == QLineF::BoundedIntersection;
     const QPointF direction = b - a;
     const double length = first.length();
     const double otherLength = second.length();
@@ -246,8 +250,7 @@ bool lineIntersection(const QPointF &a,
                                     std::abs(c.x()), std::abs(c.y()), std::abs(d.x()), std::abs(d.y()), length, otherLength});
     const double roundoff = kIntersectionRoundoffFactor * std::numeric_limits<double>::epsilon() * extent;
 
-    if (result == QLineF::BoundedIntersection) return true;
-    if (result == QLineF::UnboundedIntersection || length == 0.0 || otherLength == 0.0) return false;
+    if (length == 0.0 || otherLength == 0.0) return false;
     if (std::abs(cross(c - a, direction)) > roundoff * length
         || std::abs(cross(d - a, direction)) > roundoff * length) return false;
     const double start = QPointF::dotProduct(c - a, direction) / (length * length);
@@ -260,96 +263,166 @@ bool lineIntersection(const QPointF &a,
     return true;
 }
 
+struct SampledPenSegment {
+    QVector<QPointF> points;
+    QRectF bounds;
+};
+
+QVector<SampledPenSegment> sampleContourSegments(const QVector<PenBoundarySegment> &segments,
+                                                std::optional<double> tolerance) {
+    QVector<SampledPenSegment> sampled;
+    sampled.reserve(segments.size());
+    for (const auto &segment : segments) {
+        int samples = kCurveSamples;
+        if (tolerance) {
+            const double sampleCount = 2.0 * std::ceil(std::sqrt(std::max(1.0, segment.flatness() / *tolerance)));
+            samples = segment.curved
+                ? static_cast<int>(std::clamp(sampleCount, kMinimumCurveCrossingSamples, kMaximumCurveCrossingSamples))
+                : 1;
+        }
+        auto points = sampleSegment(segment, samples);
+        QRectF bounds = QPolygonF(points).boundingRect();
+        const double extent = std::max({std::abs(bounds.left()), std::abs(bounds.right()),
+                                        std::abs(bounds.top()), std::abs(bounds.bottom()),
+                                        bounds.width() + bounds.height()});
+        const double padding = 2.0 * kIntersectionRoundoffFactor * std::numeric_limits<double>::epsilon() * extent;
+        sampled.push_back({std::move(points), bounds.adjusted(-padding, -padding, padding, padding)});
+    }
+
+    return sampled;
+}
+
+bool penBoundsOverlap(const QRectF &first, const QRectF &last) {
+
+    return first.left() <= last.right() && last.left() <= first.right()
+        && first.top() <= last.bottom() && last.top() <= first.bottom();
+}
+
+QRectF unitedPenBounds(const QRectF &first, const QRectF &last) {
+
+    return QRectF(QPointF(std::min(first.left(), last.left()), std::min(first.top(), last.top())),
+                  QPointF(std::max(first.right(), last.right()), std::max(first.bottom(), last.bottom())));
+}
+
+class PenSegmentIndex {
+public:
+    explicit PenSegmentIndex(const QVector<SampledPenSegment> &segments)
+        : segments_(segments), order_(segments.size()), bounds_(segments.size() * 4) {
+        if (segments.isEmpty()) return;
+        const auto extent = std::accumulate(std::next(segments.cbegin()), segments.cend(), segments.front().bounds,
+            [](const QRectF &combined, const auto &segment) { return unitedPenBounds(combined, segment.bounds); });
+        const bool horizontal = extent.width() >= extent.height();
+        std::iota(order_.begin(), order_.end(), 0);
+        std::sort(order_.begin(), order_.end(), [&](int first, int last) {
+            const auto a = segments[first].bounds.center();
+            const auto b = segments[last].bounds.center();
+
+            return horizontal ? a.x() < b.x() : a.y() < b.y();
+        });
+        build(0, 0, static_cast<int>(order_.size()));
+    }
+
+    void find(const QRectF &bounds, int minimumIndex, QVector<int> &result) const {
+        result.clear();
+        if (order_.isEmpty()) return;
+        appendOverlaps(bounds, minimumIndex, 0, 0, static_cast<int>(order_.size()), result);
+        std::sort(result.begin(), result.end());
+    }
+
+private:
+    QRectF build(int node, int first, int last) {
+        if (last - first == 1) return bounds_[node] = segments_[order_[first]].bounds;
+        const int middle = first + (last - first) / 2;
+        const auto left = build(node * 2 + 1, first, middle);
+        const auto right = build(node * 2 + 2, middle, last);
+
+        return bounds_[node] = unitedPenBounds(left, right);
+    }
+
+    void appendOverlaps(const QRectF &bounds, int minimumIndex, int node, int first, int last,
+                        QVector<int> &result) const {
+        if (!penBoundsOverlap(bounds, bounds_[node])) return;
+        if (last - first == 1) {
+            if (order_[first] >= minimumIndex) result.push_back(order_[first]);
+            return;
+        }
+        const int middle = first + (last - first) / 2;
+        appendOverlaps(bounds, minimumIndex, node * 2 + 1, first, middle, result);
+        appendOverlaps(bounds, minimumIndex, node * 2 + 2, middle, last, result);
+    }
+
+    const QVector<SampledPenSegment> &segments_;
+    QVector<int> order_;
+    QVector<QRectF> bounds_;
+};
+
+
+void appendPenCrossing(QVector<QPointF> &crossings, const QPointF &a, const QPointF &b,
+                       const QPointF &c, const QPointF &d, double tolerance) {
+    QPointF point;
+    if (!lineIntersection(a, b, c, d, &point)) return;
+    const bool duplicate = std::any_of(crossings.cbegin(), crossings.cend(), [&](const QPointF &existing) {
+        return QLineF(existing, point).length() <= tolerance * 2.0;
+    });
+    if (!duplicate) crossings.push_back(point);
+}
+
 QVector<QPointF> contourCrossings(const QVector<PenBoundarySegment> &segments, double tolerance,
                                  const std::function<void()> &checkpoint) {
-    struct FlatEdge {
-        QPointF a;
-        QPointF b;
-        int segment = 0;
-        int sample = 0;
-        int samples = 0;
-    };
-    QVector<FlatEdge> edges;
-    for (int segmentIndex = 0; segmentIndex < segments.size(); ++segmentIndex) {
-        const PenBoundarySegment &segment = segments[segmentIndex];
-        int samples = segment.curved ? kCurveSamples : 1;
-        if (segment.curved) {
-            const double deviation = segment.flatness();
-            samples = std::clamp(static_cast<int>(std::ceil(std::sqrt(std::max(1.0, deviation / std::max(tolerance, 1e-5))))) * 2,
-                                 8,
-                                 128);
-        }
-        const QVector<QPointF> points = sampleSegment(segment, samples);
-        for (int i = 0; i < samples; ++i) {
-            edges.push_back({points[i], points[i + 1], segmentIndex, i, samples});
-        }
-    }
+    const auto sampled = sampleContourSegments(segments, tolerance);
+    const PenSegmentIndex spatialIndex(sampled);
+    QVector<int> candidates;
     QVector<QPointF> crossings;
-    const int lastSegment = segments.size() - 1;
-    for (int i = 0; i < edges.size(); ++i) {
-        if (checkpoint) checkpoint();
-        for (int j = i + 1; j < edges.size(); ++j) {
-            const FlatEdge &a = edges[i];
-            const FlatEdge &b = edges[j];
-            if (a.segment == b.segment && std::abs(a.sample - b.sample) <= 1) {
-                continue;
+    const int lastSegment = static_cast<int>(sampled.size()) - 1;
+
+    for (int index = 0; index < sampled.size(); ++index) {
+        spatialIndex.find(sampled[index].bounds, index + 1, candidates);
+        const auto &left = sampled[index].points;
+        for (int sample = 0; sample + 1 < left.size(); ++sample) {
+            if (checkpoint) checkpoint();
+            const auto &a = left[sample];
+            const auto &b = left[sample + 1];
+            for (int next = sample + 2; next + 1 < left.size(); ++next) {
+                appendPenCrossing(crossings, a, b, left[next], left[next + 1], tolerance);
             }
-            const bool adjacent = std::abs(a.segment - b.segment) == 1
-                || (a.segment == 0 && b.segment == lastSegment)
-                || (b.segment == 0 && a.segment == lastSegment);
-            if (adjacent) {
-                const bool sharedEndpoint = (a.b - b.a).manhattanLength() <= tolerance
-                    || (a.a - b.b).manhattanLength() <= tolerance
-                    || (a.a - b.a).manhattanLength() <= tolerance
-                    || (a.b - b.b).manhattanLength() <= tolerance;
-                if (sharedEndpoint) {
-                    continue;
+            for (const int other : candidates) {
+                const auto &right = sampled[other].points;
+                const bool adjacent = other == index + 1 || (index == 0 && other == lastSegment);
+                for (int next = 0; next + 1 < right.size(); ++next) {
+                    const auto &c = right[next];
+                    const auto &d = right[next + 1];
+                    if (adjacent && ((b - c).manhattanLength() <= tolerance
+                        || (a - d).manhattanLength() <= tolerance
+                        || (a - c).manhattanLength() <= tolerance
+                        || (b - d).manhattanLength() <= tolerance)) continue;
+                    appendPenCrossing(crossings, a, b, c, d, tolerance);
                 }
             }
-            QPointF point;
-            if (!lineIntersection(a.a, a.b, b.a, b.b, &point)) {
-                continue;
-            }
-            const bool duplicate = std::any_of(crossings.begin(), crossings.end(), [&](const QPointF &existing) {
-                return QLineF(existing, point).length() <= tolerance * 2.0;
-            });
-            if (!duplicate) {
-                crossings.push_back(point);
-            }
         }
     }
+
     return crossings;
 }
 
 QVector<QPointF> contourPairCrossings(
-    const QVector<PenBoundarySegment> &left,
-    const QVector<PenBoundarySegment> &right,
+    const QVector<SampledPenSegment> &left,
+    const QVector<SampledPenSegment> &right,
     double tolerance,
     const std::function<void()> &checkpoint) {
+    const PenSegmentIndex spatialIndex(right);
+    QVector<int> candidates;
     QVector<QPointF> crossings;
-    for (const PenBoundarySegment &leftSegment : left) {
-        const QVector<QPointF> leftPoints = sampleSegment(leftSegment, kCurveSamples);
-        for (const PenBoundarySegment &rightSegment : right) {
+    for (int index = 0; index < left.size(); ++index) {
+        if (checkpoint) checkpoint();
+        spatialIndex.find(left[index].bounds, 0, candidates);
+        const auto &leftPoints = left[index].points;
+        for (const int other : candidates) {
             if (checkpoint) checkpoint();
-            const QVector<QPointF> rightPoints = sampleSegment(rightSegment, kCurveSamples);
-            for (int leftIndex = 0; leftIndex + 1 < leftPoints.size(); ++leftIndex) {
-                for (int rightIndex = 0; rightIndex + 1 < rightPoints.size(); ++rightIndex) {
-                    QPointF crossing;
-                    if (!lineIntersection(leftPoints[leftIndex],
-                                          leftPoints[leftIndex + 1],
-                                          rightPoints[rightIndex],
-                                          rightPoints[rightIndex + 1],
-                                          &crossing)) {
-                        continue;
-                    }
-                    const bool duplicate = std::any_of(
-                        crossings.cbegin(), crossings.cend(),
-                        [&](const QPointF &existing) {
-                            return QLineF(existing, crossing).length() <= tolerance * 2.0;
-                        });
-                    if (!duplicate) {
-                        crossings.push_back(crossing);
-                    }
+            const auto &rightPoints = right[other].points;
+            for (int first = 0; first + 1 < leftPoints.size(); ++first) {
+                for (int last = 0; last + 1 < rightPoints.size(); ++last) {
+                    appendPenCrossing(crossings, leftPoints[first], leftPoints[first + 1],
+                                      rightPoints[last], rightPoints[last + 1], tolerance);
                 }
             }
         }
@@ -357,6 +430,7 @@ QVector<QPointF> contourPairCrossings(
 
     return crossings;
 }
+
 
 QTransform centeredTransform(const QRectF &bounds,
                              const QPointF &center,
@@ -1531,58 +1605,125 @@ void splitCurvedHardSpans(QVector<PenPoint> &points) {
     }
 }
 
+namespace {
+
+PenBoundarySegment penSegment(const QVector<PenPoint> &points, int index, bool closed) {
+    const int count = static_cast<int>(points.size());
+    const int next = (index + 1) % count;
+    const auto &first = points[index];
+    const auto &last = points[next];
+    const QPointF chord = last.position - first.position;
+    const double length = std::hypot(chord.x(), chord.y());
+    const auto tangent = [&](int anchor) {
+        const int before = closed ? (anchor + count - 1) % count : std::max(0, anchor - 1);
+        const int after = closed ? (anchor + 1) % count : std::min(count - 1, anchor + 1);
+        const QPointF direction = points[after].position - points[before].position;
+        const double magnitude = std::hypot(direction.x(), direction.y());
+
+        return magnitude > 1e-12 ? direction / magnitude : QPointF{};
+    };
+
+    if (closed && first.kind == PenPointKind::Hard && last.kind == PenPointKind::Hard) {
+        return {first.position, first.position + chord / 3, last.position,
+                false, first.position + chord * (2.0 / 3.0)};
+    }
+    const QPointF control = first.position + (first.explicitHandles ? first.outgoing
+        : first.kind == PenPointKind::Soft ? tangent(index) * (length / 3) : chord / 3);
+    const QPointF control2 = last.position + (last.explicitHandles ? last.incoming
+        : last.kind == PenPointKind::Soft ? -tangent(next) * (length / 3) : -chord / 3);
+    const bool curved = QLineF(control, first.position + chord / 3).length() > 1e-9
+        || QLineF(control2, last.position - chord / 3).length() > 1e-9;
+
+    return {first.position, control, last.position, curved, control2};
+}
+
+QPainterPath penPathFromSegments(const QVector<PenPoint> &points,
+                                 const QVector<PenBoundarySegment> &segments, bool closed) {
+    QPainterPath path;
+
+    if (points.isEmpty()) return path;
+    path.moveTo(points.front().position);
+    for (const auto &segment : segments) segment.appendTo(path);
+    if (closed) path.closeSubpath();
+
+    return path;
+}
+
+bool samePenPointGeometry(const PenPoint &first, const PenPoint &last) {
+    const auto samePosition = [](const QPointF &a, const QPointF &b) {
+        return a.x() == b.x() && a.y() == b.y();
+    };
+
+    return first.kind == last.kind && first.explicitHandles == last.explicitHandles
+        && samePosition(first.position, last.position)
+        && samePosition(first.incoming, last.incoming)
+        && samePosition(first.outgoing, last.outgoing);
+}
+
+} // namespace
+
 QVector<PenBoundarySegment> penSegments(const QVector<PenPoint> &points, bool closed) {
     QVector<PenBoundarySegment> result;
-    const int n = static_cast<int>(points.size());
-    if (n < 2)
-        return result;
-    const auto tangent = [&](int i) {
-        const QPointF before = points[(i + n - 1) % n].position;
-        const QPointF after = points[(i + 1) % n].position;
-        QPointF direction = after - before;
-        if (!closed && i == 0)
-            direction = after - points[i].position;
-        if (!closed && i == n - 1)
-            direction = points[i].position - before;
-        const double length = std::hypot(direction.x(), direction.y());
-        return length > 1e-12 ? direction / length : QPointF{};
-    };
-    for (int i = 0; i < (closed ? n : n - 1); ++i) {
-        const int j = (i + 1) % n;
-        const auto &a = points[i], &b = points[j];
-        const QPointF chord = b.position - a.position;
-        const double length = std::hypot(chord.x(), chord.y());
-        if (closed && a.kind == PenPointKind::Hard && b.kind == PenPointKind::Hard) {
-            result.push_back({a.position, a.position + chord / 3, b.position,
-                              false, a.position + chord * (2.0 / 3.0)});
-            continue;
-        }
-        const QPointF c1 = a.position + (a.explicitHandles              ? a.outgoing
-                                         : a.kind == PenPointKind::Soft ? tangent(i) * (length / 3)
-                                                                        : chord / 3);
-        const QPointF c2 = b.position + (b.explicitHandles              ? b.incoming
-                                         : b.kind == PenPointKind::Soft ? -tangent(j) * (length / 3)
-                                                                        : -chord / 3);
-        const bool curved = QLineF(c1, a.position + chord / 3).length() > 1e-9 ||
-                            QLineF(c2, b.position - chord / 3).length() > 1e-9;
-        result.push_back({a.position, c1, b.position, curved, c2});
+    const int count = static_cast<int>(points.size());
+
+    if (count < 2) return result;
+    const int segmentCount = closed ? count : count - 1;
+    result.reserve(segmentCount);
+    for (int index = 0; index < segmentCount; ++index) {
+        result.push_back(penSegment(points, index, closed));
     }
+
     return result;
 }
 
 QPainterPath penPath(const QVector<PenPoint> &points, bool closed) {
-    QPainterPath path;
-    if (points.isEmpty())
-        return path;
-    path.moveTo(points.front().position);
-    for (const auto &segment : penSegments(points, closed))
-        segment.appendTo(path);
-    if (closed)
-        path.closeSubpath();
-    return path;
+
+    return penPathFromSegments(points, penSegments(points, closed), closed);
 }
 
+bool PenPathCache::update(const QVector<PenPoint> &points, bool closed) {
+    if (closed == closed_ && points.constData() == points_.constData() && points.size() == points_.size()) return false;
+    if (closed != closed_ || points.size() != points_.size()) {
+        segments_ = penSegments(points, closed);
+    } else if (!segments_.isEmpty()) {
+        const int count = static_cast<int>(points.size());
+        const int segmentCount = static_cast<int>(segments_.size());
+        QVector<bool> dirty(segmentCount);
+        bool changed = false;
+        for (int index = 0; index < count; ++index) {
+            if (samePenPointGeometry(points[index], points_.at(index))) continue;
+            changed = true;
+            for (int span = index - 2; span <= index + 1; ++span) {
+                const int segment = closed ? (span + count) % count : span;
+                if (segment >= 0 && segment < segmentCount) dirty[segment] = true;
+            }
+        }
+        if (!changed) return false;
+        for (int segment = 0; segment < segmentCount; ++segment) {
+            if (dirty[segment]) segments_[segment] = penSegment(points, segment, closed);
+        }
+    }
+    points_ = points;
+    closed_ = closed;
+    pathDirty_ = true;
+
+    return true;
+}
+
+const QPainterPath &PenPathCache::path() const {
+    if (pathDirty_) {
+        path_ = penPathFromSegments(points_, segments_, closed_);
+        pathDirty_ = false;
+    }
+
+    return path_;
+}
+
+
 void materializePenHandles(QVector<PenPoint> &points, bool closed) {
+    if (std::all_of(points.cbegin(), points.cend(), [](const PenPoint &point) {
+        return point.explicitHandles;
+    })) return;
     const auto segments = penSegments(points, closed);
     if (segments.isEmpty())
         return;
@@ -1651,8 +1792,10 @@ void insertPenAnchor(QVector<PenPoint> &points, int insertIndex, const QPointF &
                                 right.control - right.start, true});
 }
 
-PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance,
-                           const std::function<void()> &checkpoint) {
+namespace {
+
+PenContour buildPenContourLoop(const QVector<PenPoint> &points, double flatnessTolerance,
+                               const std::function<void()> &checkpoint, PenPathCache *geometry) {
     PenContour result;
     if (points.size() < 3) {
         result.error = QStringLiteral("A Pen path needs at least three points");
@@ -1666,12 +1809,15 @@ PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessToler
             }
         }
     }
-    result.segments = penSegments(points);
+    if (geometry != nullptr) {
+        geometry->update(points, true);
+        result.segments = geometry->segments();
+        result.path = geometry->path();
+    } else {
+        result.segments = penSegments(points);
+        result.path = penPathFromSegments(points, result.segments, true);
+    }
     result.path.setFillRule(Qt::WindingFill);
-    result.path.moveTo(points.front().position);
-    for (const auto &segment : result.segments)
-        segment.appendTo(result.path);
-    result.path.closeSubpath();
     if (result.segments.size() < 2) {
         result.path = {};
         result.segments.clear();
@@ -1693,8 +1839,16 @@ PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessToler
     return result;
 }
 
-PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance,
+} // namespace
+
+PenContour buildPenContour(const QVector<PenPoint> &points, double flatnessTolerance,
                            const std::function<void()> &checkpoint) {
+
+    return buildPenContourLoop(points, flatnessTolerance, checkpoint, nullptr);
+}
+
+PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessTolerance,
+                           const std::function<void()> &checkpoint, QVector<PenPathCache> *geometry) {
     PenContour result;
     if (loops.isEmpty()) {
         result.error = QStringLiteral("A Pen contour needs an outer path");
@@ -1722,9 +1876,11 @@ PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessToleran
     }
 
     result.loops.reserve(loops.size());
+    if (geometry != nullptr) geometry->resize(loops.size());
     for (int loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
         if (checkpoint) checkpoint();
-        PenContour loop = buildPenContour(loops[loopIndex].points, flatnessTolerance, checkpoint);
+        auto *loopGeometry = geometry != nullptr ? &(*geometry)[loopIndex] : nullptr;
+        PenContour loop = buildPenContourLoop(loops[loopIndex].points, flatnessTolerance, checkpoint, loopGeometry);
         if (!loop.valid()) {
             result.crossings += loop.crossings;
             result.error = loop.error.isEmpty()
@@ -1763,12 +1919,17 @@ PenContour buildPenContour(const QVector<PenLoop> &loops, double flatnessToleran
         }
     }
 
-    for (int leftIndex = 0; leftIndex < result.loops.size(); ++leftIndex) {
+    QVector<QVector<SampledPenSegment>> sampledLoops;
+    if (result.loops.size() > 1) {
+        for (const auto &loop : std::as_const(result.loops)) {
+            sampledLoops.push_back(sampleContourSegments(loop.segments, std::nullopt));
+        }
+    }
+    for (int leftIndex = 0; leftIndex < sampledLoops.size(); ++leftIndex) {
         for (int rightIndex = leftIndex + 1;
-             rightIndex < result.loops.size(); ++rightIndex) {
+             rightIndex < sampledLoops.size(); ++rightIndex) {
             result.crossings += contourPairCrossings(
-                result.loops[leftIndex].segments,
-                result.loops[rightIndex].segments,
+                sampledLoops[leftIndex], sampledLoops[rightIndex],
                 std::max(flatnessTolerance, 1e-5), checkpoint);
         }
     }

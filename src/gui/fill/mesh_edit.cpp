@@ -25,6 +25,16 @@ void forEachMeshLoop(Mesh &mesh, const Function &function) {
     }
 }
 
+QVector<PenPoint> resolveMeshLoop(const MeshData &mesh, const QVector<MeshPoint> &points) {
+    QVector<PenPoint> resolved;
+    resolved.reserve(points.size());
+    for (const auto &point : points) {
+        resolved.push_back({mesh.vertices[point.vertex], point.kind, point.incoming, point.outgoing, point.explicitHandles});
+    }
+
+    return resolved;
+}
+
 bool matchesEdge(int first, int last, int a, int b) {
 
     return (first == a && last == b) || (first == b && last == a);
@@ -75,39 +85,57 @@ void compactVertices(MeshData &mesh) {
 
 } // namespace
 
-QVector<MeshEditEdge> meshEditEdges(const MeshData &mesh) {
-    std::map<std::pair<int, int>, MeshEditEdge> edges;
-    QVector<MeshEditEdge> result;
+void MeshEditEdgeCache::update(const MeshData &mesh, bool topologyChanged) {
+    std::map<std::pair<int, int>, Source> sources;
+    QVector<bool> changedLoops;
+    int loop = 0;
 
     forEachMeshLoop(mesh, [&](const auto &points, bool closed) {
-        QVector<PenPoint> resolved;
-        for (const auto &point : points) {
-            resolved.push_back({mesh.vertices[point.vertex], point.kind, point.incoming, point.outgoing, point.explicitHandles});
-        }
-        const auto curves = penSegments(resolved, closed);
-        for (int index = 0; index < curves.size(); ++index) {
-            const int first = points[index].vertex;
-            const int last = points[(index + 1) % points.size()].vertex;
-            auto curve = curves[index];
-            if (first > last) {
-                std::swap(curve.start, curve.end);
-                std::swap(curve.control, curve.control2);
+        if (loop == loops_.size()) loops_.emplaceBack();
+        auto &geometry = loops_[loop];
+        changedLoops.push_back(geometry.update(resolveMeshLoop(mesh, points), closed));
+        if (topologyChanged) {
+            for (int span = 0; span < geometry.segments().size(); ++span) {
+                const int first = points[span].vertex;
+                const int last = points[(span + 1) % points.size()].vertex;
+                sources.try_emplace(std::minmax(first, last), Source{loop, span, first > last});
             }
-            const auto key = std::minmax(first, last);
-            edges.try_emplace(key, MeshEditEdge{curve, key.first, key.second});
         }
+        ++loop;
     });
-    for (const auto &[key, edge] : edges) result.push_back(edge);
+    loops_.resize(loop);
+    if (topologyChanged) {
+        sources_.clear();
+        edges_.clear();
+        sources_.reserve(sources.size());
+        edges_.reserve(sources.size());
+        for (const auto &[vertices, source] : sources) {
+            sources_.push_back(source);
+            edges_.push_back({{}, vertices.first, vertices.second});
+        }
+    }
+    for (int index = 0; index < sources_.size(); ++index) {
+        const auto &source = sources_.at(index);
+        if (!topologyChanged && !changedLoops.at(source.loop)) continue;
+        auto curve = loops_.at(source.loop).segments()[source.span];
+        if (source.reversed) {
+            std::swap(curve.start, curve.end);
+            std::swap(curve.control, curve.control2);
+        }
+        edges_[index].curve = curve;
+    }
+}
 
-    return result;
+QVector<MeshEditEdge> meshEditEdges(const MeshData &mesh) {
+    MeshEditEdgeCache cache;
+    cache.update(mesh, true);
+
+    return cache.edges();
 }
 
 void materializeMeshHandles(MeshData &mesh) {
     forEachMeshLoop(mesh, [&](auto &points, bool closed) {
-        QVector<PenPoint> resolved;
-        for (const auto &point : points) {
-            resolved.push_back({mesh.vertices[point.vertex], point.kind, point.incoming, point.outgoing, point.explicitHandles});
-        }
+        const auto resolved = resolveMeshLoop(mesh, points);
         const auto curves = penSegments(resolved, closed);
         if (curves.isEmpty()) return;
         for (int index = 0; index < points.size(); ++index) {

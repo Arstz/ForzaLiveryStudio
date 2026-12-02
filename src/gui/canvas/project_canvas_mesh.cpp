@@ -61,6 +61,42 @@ bool ProjectCanvas::meshEditable() const {
     return meshVisible() && meshFillSourceId_ != mesh->id && !state_->isLayerLocked(mesh->id) && sceneWorldTransform(*mesh).isInvertible();
 }
 
+const ProjectCanvas::MeshOverlayCache &ProjectCanvas::meshOverlayGeometry(const fls::scene::MeshData &data) const {
+    auto &cache = meshOverlayCache_;
+
+    if (!cache.dirty) return cache;
+    cache.geometry.update(data, cache.topologyChanged);
+    cache.boundaries = {};
+    for (const auto &edge : cache.geometry.edges()) {
+        cache.boundaries.moveTo(edge.curve.start);
+        edge.curve.appendTo(cache.boundaries);
+    }
+    cache.fills.resize(data.contours.size());
+    int loop = 0;
+    for (int index = 0; index < data.contours.size(); ++index) {
+        const auto &contour = data.contours[index];
+        const int outer = loop;
+        loop += 1 + static_cast<int>(contour.cutouts.size());
+        auto &fill = cache.fills[index];
+        fill = {};
+        if (!contour.visible) continue;
+        if (contour.style.pathKind == fls::scene::ContourPathKind::Lining) {
+            fill = contourDataPath(data.contourData(index));
+        } else {
+            fill = cache.geometry.loopPath(outer);
+            fill.setFillRule(Qt::OddEvenFill);
+            for (int cutout = outer + 1; cutout < loop; ++cutout) {
+                fill.addPath(cache.geometry.loopPath(cutout));
+            }
+        }
+    }
+    cache.dirty = false;
+    cache.topologyChanged = false;
+    cache.projectionDirty = true;
+
+    return cache;
+}
+
 ProjectCanvas::MeshEditHit ProjectCanvas::meshPointAtScreen(const QPointF &point, bool includeEdges) const {
     MeshEditHit result;
     const auto *mesh = selectedMesh();
@@ -68,7 +104,7 @@ ProjectCanvas::MeshEditHit ProjectCanvas::meshPointAtScreen(const QPointF &point
 
     if (!meshVisible()) return result;
     const auto matrix = sceneWorldTransform(*mesh) * camera_.matrix();
-    const auto edges = meshEditEdges(mesh->data);
+    const auto &edges = meshOverlayGeometry(meshEdit_.preview ? *meshEdit_.preview : mesh->data).geometry.edges();
     for (int vertex = 0; vertex < mesh->data.vertices.size(); ++vertex) {
         const double candidate = QLineF(point, matrix.map(mesh->data.vertices[vertex])).length();
         if (candidate < distance) {
@@ -132,7 +168,8 @@ bool ProjectCanvas::storeMeshData(fls::scene::MeshData data) {
     command.entries = {pathFigureId_};
     command.property = QStringLiteral("meshData");
     command.meshData = std::move(data);
-    command.deferRefresh = meshEdit_.before.has_value();
+    meshOverlayCache_.dirty = true;
+    meshOverlayCache_.topologyChanged = true;
     syncingPathFigure_ = true;
     const bool accepted = state_->executeCommand(command, &error);
     syncingPathFigure_ = false;
@@ -164,7 +201,7 @@ bool ProjectCanvas::handleMeshPress(QMouseEvent *event) {
     if (hit.vertex < 0) {
         if (hit.edge >= 0 && (event->modifiers() & Qt::ControlModifier)) {
             auto data = mesh->data;
-            const auto edges = meshEditEdges(data);
+            const auto &edges = meshOverlayGeometry(data).geometry.edges();
             materializeMeshHandles(data);
             const int vertex = splitMeshEdge(data, edges[hit.edge], hit.parameter);
             if (vertex >= 0 && storeMeshData(std::move(data))) meshEdit_.vertices = {vertex};
@@ -184,11 +221,11 @@ bool ProjectCanvas::handleMeshPress(QMouseEvent *event) {
         meshEdit_.vertices.insert(hit.vertex);
     }
     meshEdit_.before = mesh->data;
-    meshEdit_.edges = meshEditEdges(*meshEdit_.before);
+    meshEdit_.edges = meshOverlayGeometry(*meshEdit_.before).geometry.edges();
     meshEdit_.drag = hit;
+    meshEdit_.delta = {};
     meshEdit_.startWorld = screenToWorld(event->position());
     meshEdit_.inverse = sceneWorldTransform(*mesh).inverted();
-    state_->beginProjectEdit();
     updateCursorForPoint(event->position());
     update();
 
@@ -202,30 +239,39 @@ bool ProjectCanvas::handleMeshMove(QMouseEvent *event) {
 
         return true;
     }
-    auto data = *meshEdit_.before;
     QPointF delta = screenToWorld(event->position()) - meshEdit_.startWorld;
     if (event->modifiers() & Qt::ShiftModifier) {
         if (std::abs(delta.x()) >= std::abs(delta.y())) delta.setY(0.0);
         else delta.setX(0.0);
     }
     const QPointF localDelta = meshEdit_.inverse.map(meshEdit_.startWorld + delta) - meshEdit_.inverse.map(meshEdit_.startWorld);
-    if (localDelta.isNull()) {
-        if (selectedMesh()->data != data) storeMeshData(std::move(data));
-
-        return true;
+    if (localDelta != meshEdit_.delta) {
+        meshEdit_.delta = localDelta;
+        meshEdit_.previewDirty = true;
+        update();
     }
-    const auto &hit = meshEdit_.drag;
-    if (hit.handle >= 0) {
-        const auto &edge = meshEdit_.edges[hit.edge];
-        const auto control = (hit.handle == 0 ? edge.curve.control : edge.curve.control2) + localDelta;
-        setMeshEdgeHandle(data, edge.first, edge.last, hit.vertex, control);
-    } else {
-        translateMeshVertices(data, meshEdit_.vertices, localDelta);
-    }
-    storeMeshData(std::move(data));
-    updateCursorForPoint(event->position());
 
     return true;
+}
+
+void ProjectCanvas::refreshMeshPreview() {
+    if (!meshEdit_.previewDirty) return;
+    meshEdit_.previewDirty = false;
+    meshEdit_.preview.reset();
+    meshOverlayCache_.dirty = true;
+    if (meshEdit_.delta.isNull()) return;
+
+    auto data = *meshEdit_.before;
+    const auto &hit = meshEdit_.drag;
+    if (hit.handle >= 0) {
+        const auto &edge = meshEdit_.edges.at(hit.edge);
+        const auto control = (hit.handle == 0 ? edge.curve.control : edge.curve.control2) + meshEdit_.delta;
+        if (setMeshEdgeHandle(data, edge.first, edge.last, hit.vertex, control)) {
+            meshEdit_.preview = std::move(data);
+        }
+    } else if (translateMeshVertices(data, meshEdit_.vertices, meshEdit_.delta)) {
+        meshEdit_.preview = std::move(data);
+    }
 }
 
 bool ProjectCanvas::handleMeshRelease(QMouseEvent *event) {
@@ -240,14 +286,17 @@ bool ProjectCanvas::handleMeshRelease(QMouseEvent *event) {
 
 void ProjectCanvas::finishMeshEdit(bool cancel) {
     if (!meshEdit_.before.has_value()) return;
+    if (!cancel) refreshMeshPreview();
+    const bool commit = !cancel && meshEdit_.preview.has_value() && meshEditable()
+        && selectedMesh()->data == *meshEdit_.before;
+    auto preview = std::exchange(meshEdit_.preview, std::nullopt);
+
     meshEdit_.before.reset();
+    meshEdit_.previewDirty = false;
     meshEdit_.drag = {};
     meshEdit_.edges.clear();
-    if (state_ != nullptr) {
-        if (cancel) state_->cancelProjectEdit();
-        else state_->commitProjectEdit();
-    }
-    invalidateSceneCache();
+    meshOverlayCache_.dirty = true;
+    if (commit) storeMeshData(std::move(*preview));
     update();
 }
 
@@ -296,48 +345,50 @@ void ProjectCanvas::drawMeshOverlay(QPainter &painter) {
     const auto *mesh = selectedMesh();
 
     if (!meshVisible()) return;
+    refreshMeshPreview();
     const auto matrix = sceneWorldTransform(*mesh) * camera_.matrix();
-    const auto edges = meshEditEdges(mesh->data);
+    const auto &data = meshEdit_.preview ? *meshEdit_.preview : mesh->data;
+    const auto &geometry = meshOverlayGeometry(data);
+    if (geometry.projectionDirty || geometry.screenMatrix != matrix) {
+        meshOverlayCache_.screenBoundaries = matrix.map(geometry.boundaries);
+        meshOverlayCache_.screenMatrix = matrix;
+        meshOverlayCache_.projectionDirty = false;
+    }
     const QColor color = meshEditable() ? QColor(83, 164, 255) : QColor(160, 165, 175);
+    const bool editing = meshEditActive();
     painter.save();
-    painter.resetTransform();
+    painter.setWorldTransform(matrix);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    if (meshEditActive()) {
-        for (int index = 0; index < mesh->data.contours.size(); ++index) {
-            if (!mesh->data.contours[index].visible) continue;
-            auto fill = fls::scene::contourFillColor(mesh->data.contours[index].style);
+    if (editing) {
+        for (int index = 0; index < data.contours.size(); ++index) {
+            if (!data.contours[index].visible) continue;
+            auto fill = fls::scene::contourFillColor(data.contours[index].style);
             fill.setAlpha(50);
-            painter.fillPath(matrix.map(contourDataPath(mesh->data.contourData(index))), fill);
+            painter.fillPath(geometry.fills[index], fill);
         }
     }
-    QPainterPath boundaries;
-    for (const auto &edge : edges) {
-        const auto curve = mapCurve(edge.curve, matrix);
-        boundaries.moveTo(curve.start);
-        curve.appendTo(boundaries);
-    }
-    painter.setBrush(Qt::NoBrush);
-    painter.strokePath(boundaries, QPen(QColor(18, 20, 24), 4.0));
-    painter.strokePath(boundaries, QPen(color, 2.0));
-    if (meshEditActive()) {
-        for (const auto &edge : edges) for (int handle = 0; handle < 2; ++handle) {
+    painter.resetTransform();
+    painter.strokePath(geometry.screenBoundaries, QPen(QColor(18, 20, 24), 4.0));
+    painter.strokePath(geometry.screenBoundaries, QPen(color, 2.0));
+    if (editing) {
+        painter.setPen(QPen(QColor(185, 190, 200, 180), 1.0));
+        painter.setBrush(QColor(145, 185, 225));
+        for (const auto &edge : geometry.geometry.edges()) for (int handle = 0; handle < 2; ++handle) {
             const int vertex = handle == 0 ? edge.first : edge.last;
             if (!meshEdit_.vertices.contains(vertex)) continue;
-            const auto anchor = matrix.map(mesh->data.vertices[vertex]);
+            const auto anchor = matrix.map(data.vertices[vertex]);
             const auto control = matrix.map(handle == 0 ? edge.curve.control : edge.curve.control2);
             if (QLineF(anchor, control).length() < kMeshHandleSeparation) continue;
-            painter.setPen(QPen(QColor(185, 190, 200, 180), 1.0));
             painter.drawLine(anchor, control);
-            painter.setBrush(QColor(145, 185, 225));
             painter.drawRect(QRectF(control - QPointF(kMeshHandleRadius, kMeshHandleRadius), QSizeF(kMeshHandleRadius * 2.0, kMeshHandleRadius * 2.0)));
         }
     }
-    for (int vertex = 0; vertex < mesh->data.vertices.size(); ++vertex) {
+    painter.setPen(QPen(QColor(18, 20, 24), 2.0));
+    for (int vertex = 0; vertex < data.vertices.size(); ++vertex) {
         const bool selected = meshEdit_.vertices.contains(vertex);
         const bool hovered = meshEdit_.hover.vertex == vertex;
-        painter.setPen(QPen(QColor(18, 20, 24), 2.0));
         painter.setBrush(selected ? color : hovered ? QColor(120, 220, 135) : QColor(238, 240, 244));
-        painter.drawEllipse(matrix.map(mesh->data.vertices[vertex]), kMeshAnchorRadius, kMeshAnchorRadius);
+        painter.drawEllipse(matrix.map(data.vertices[vertex]), kMeshAnchorRadius, kMeshAnchorRadius);
     }
     painter.restore();
 }
