@@ -157,13 +157,13 @@ QString partOptionName(const QString &mediaName, const QString &game, const fls:
     const QString catalogName = names.value(partKey).toString();
     const QString genericName = QStringLiteral("Option %1").arg(index + 1);
 
-    if (option.partType == fls::car_part_types::RearWing && option.modelPaths.isEmpty()) {
-        return QStringLiteral("No wing");
-    }
     if (!gameName.isEmpty()) return gameName;
     if (!catalogName.isEmpty()
         && (game == QStringLiteral("FH6") || !catalogName.startsWith(kFh6PartNamePrefix))) {
         return catalogName;
+    }
+    if (option.partType == fls::car_part_types::RearWing && option.modelPaths.isEmpty()) {
+        return QStringLiteral("No wing");
     }
     if (option.stock) return QStringLiteral("Stock");
     if (option.modelPaths.isEmpty() && option.partType != fls::car_part_types::CarBody) {

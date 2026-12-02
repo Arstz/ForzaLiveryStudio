@@ -23,8 +23,7 @@ void require(bool condition, const char *message) {
 }
 
 void writeArchive(const QString &path, const QByteArray &data, quint16 method = 0,
-                  const QByteArray &compressed = {}) {
-    const QByteArray name("entry.bin");
+                  const QByteArray &compressed = {}, const QByteArray &name = "entry.bin") {
     const QByteArray payload = method == 0 ? data : compressed;
     const quint32 size = static_cast<quint32>(data.size());
     const quint32 compressedSize = static_cast<quint32>(payload.size());
@@ -48,6 +47,20 @@ void writeArchive(const QString &path, const QByteArray &data, quint16 method = 
     QFile file(path);
     require(file.open(QIODevice::WriteOnly), "archive creation");
     require(file.write(bytes) == bytes.size(), "archive write");
+}
+
+void testPreviewExtraction(const QString &path) {
+    QString error;
+    writeArchive(path, "unrelated", 21, "broken", "Animations/door.gr2");
+    const auto preview = fls::sharedZipExtraction(path, &error, nullptr, fls::ZipExtractionContents::CarPreview);
+    require(preview && !QDir(preview->path()).exists(QStringLiteral("Animations/door.gr2")),
+            "preview extraction failed on an unused entry");
+    require(!fls::sharedZipExtraction(path, &error), "full extraction accepted a corrupt ignored entry");
+
+    writeArchive(path, "car model", 0, {}, "Scene/part.modelbin");
+    const auto model = fls::sharedZipExtraction(path, &error, nullptr, fls::ZipExtractionContents::CarPreview);
+    require(model && QDir(model->path()).exists(QStringLiteral("Scene/part.modelbin")),
+            "preview extraction skipped a model asset");
 }
 
 QByteArray entry(const QString &directory) {
@@ -166,6 +179,7 @@ int main(int argc, char **argv) {
     try {
         require(directory.isValid(), "test directory creation");
         testLeases(QDir(directory.path()).filePath(QStringLiteral("leases.zip")));
+        testPreviewExtraction(QDir(directory.path()).filePath(QStringLiteral("preview.zip")));
         testConcurrentLoads(QDir(directory.path()).filePath(QStringLiteral("concurrent.zip")));
         testLzxArchives(QDir(directory.path()).filePath(QStringLiteral("lzx.zip")));
         testDeflateArchive(QDir(directory.path()).filePath(QStringLiteral("deflate.zip")));

@@ -234,9 +234,21 @@ std::optional<ZipCentralEntry> readCentralEntry(const QByteArray &central, qsize
     return entry;
 }
 
-} // namespace
+bool isCarPreviewEntry(const QString &path) {
+    const QFileInfo entry(path);
+    static const QStringList kPreviewExtensions = {
+        QStringLiteral("carbin"), QStringLiteral("modelbin"), QStringLiteral("materialbin"),
+        QStringLiteral("shaderbin"), QStringLiteral("swatchbin"), QStringLiteral("zip"),
+    };
+    const QString name = entry.fileName().toLower();
 
-bool extractZipArchive(const QString &zipPath, const QString &destinationDir, QString *error) {
+    return kPreviewExtensions.contains(entry.suffix().toLower())
+        || name == QStringLiteral("manufacturercolors.bin") || name == QStringLiteral("locators.xml")
+        || name == QStringLiteral("masks.xml");
+}
+
+bool extractZip(const QString &zipPath, const QString &destinationDir, QString *error,
+                ZipExtractionContents contents) {
     QFile file(zipPath);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error != nullptr) {
@@ -319,6 +331,7 @@ bool extractZipArchive(const QString &zipPath, const QString &destinationDir, QS
             return false;
         }
         const bool isDirectory = entryName.endsWith(QLatin1Char('/'));
+        if (contents == ZipExtractionContents::CarPreview && (isDirectory || !isCarPreviewEntry(entryName))) continue;
         const QString outputPath = destination.filePath(entryName);
         if (isDirectory) {
             if (!QDir().mkpath(outputPath)) {
@@ -377,13 +390,20 @@ bool extractZipArchive(const QString &zipPath, const QString &destinationDir, QS
     return true;
 }
 
+} // namespace
+
+bool extractZipArchive(const QString &zipPath, const QString &destinationDir, QString *error) {
+    return extractZip(zipPath, destinationDir, error, ZipExtractionContents::All);
+}
+
 std::shared_ptr<QTemporaryDir> sharedZipExtraction(
-    const QString &zipPath, QString *error, bool *reused) {
+    const QString &zipPath, QString *error, bool *reused, ZipExtractionContents contents) {
     static QMutex mutex;
     static QHash<QString, std::weak_ptr<QTemporaryDir>> extractions;
     const QFileInfo info(zipPath);
     const QString key = info.canonicalFilePath() + QLatin1Char('|') + QString::number(info.size())
-        + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+        + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch())
+        + QLatin1Char('|') + QString::number(static_cast<int>(contents));
     QMutexLocker lock(&mutex);
     if (reused != nullptr) {
         *reused = false;
@@ -398,7 +418,7 @@ std::shared_ptr<QTemporaryDir> sharedZipExtraction(
         return existing;
     }
     auto directory = std::make_shared<QTemporaryDir>();
-    if (!directory->isValid() || !extractZipArchive(zipPath, directory->path(), error)) {
+    if (!directory->isValid() || !extractZip(zipPath, directory->path(), error, contents)) {
         if (!directory->isValid() && error != nullptr) {
             *error = QStringLiteral("cannot create temporary directory for %1").arg(zipPath);
         }

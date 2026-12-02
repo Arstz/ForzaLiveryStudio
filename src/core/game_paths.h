@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include <QSet>
+#include <QVector>
 
 class QDir;
 class QFileInfo;
@@ -23,6 +24,12 @@ private:
     bool obfuscatedNames_;
 };
 
+struct ShaderArchiveLocation {
+    QString relativeArchive;
+    QString entry;
+    bool carLibrary = false;
+};
+
 bool hasFh3ObfuscatedNames(const QString &directory);
 QString decodeFh3AssetName(const QString &name);
 QString gameAssetFileName(const QFileInfo &file);
@@ -35,6 +42,7 @@ QStringList gameCarsDirs(const QString &gameFolder);
 QString gameCarsDir(const QString &gameFolder);
 QString findCarModelPath(const QString &carsFolder, const QString &modelCode);
 QSet<QString> availableCarModelCodes(const QString &gameFolder);
+QVector<ShaderArchiveLocation> shaderArchiveLocations(QString shaderPath);
 // Entry prefix of the customizable paint materials inside the materials archive.
 QString gamePaintMaterialsPrefix();
 

@@ -112,23 +112,14 @@ void checkSignedBlockChannels() {
             "signed BC5 directions were not remapped for normal sampling");
 }
 
-void checkDurangoBc4Mask(int tileMode, int payloadSize) {
-    constexpr int width = 301;
-    constexpr int height = 141;
-    constexpr int header = 52;
-    constexpr int headerSize = 35;
-    constexpr int payload = header + headerSize;
-    struct Sample {
-        int column;
-        int row;
-        int block1D;
-        int block2D;
-    };
-    constexpr Sample samples[] = {
-        {0, 0, 0, 0}, {2, 4, 36, 1028}, {8, 8, 704, 512},
-        {31, 31, 2175, 1855}, {33, 32, 2817, 4353}, {64, 31, 2474, 3690},
-        {75, 35, 3151, 6319},
-    };
+constexpr int kDurangoHeader = 52;
+constexpr int kDurangoHeaderSize = 35;
+constexpr int kDurangoPayload = kDurangoHeader + kDurangoHeaderSize;
+
+QByteArray durangoSwatch(int width, int height, int mipCount, int tileMode, int encoding, int payloadSize) {
+    constexpr int header = kDurangoHeader;
+    constexpr int headerSize = kDurangoHeaderSize;
+    constexpr int payload = kDurangoPayload;
     QByteArray bytes = swatch(4, 4, QByteArray(8, '\0'), 3).left(header);
     bytes.append(QByteArray(headerSize + payloadSize, '\0'));
     const auto u16 = [&](int offset, quint16 value) { qToLittleEndian(value, bytes.data() + offset); };
@@ -143,14 +134,32 @@ void checkDurangoBc4Mask(int tileMode, int payloadSize) {
         u16(header + offset + 2, height);
         u16(header + offset + 4, 1);
     }
-    bytes[header + 28] = bytes[header + 29] = 1;
-    u32(header + 31, static_cast<quint32>(tileMode) | (3u << 5));
+    bytes[header + 28] = bytes[header + 29] = static_cast<char>(mipCount);
+    u32(header + 31, static_cast<quint32>(tileMode) | (static_cast<quint32>(encoding) << 5));
+    return bytes;
+}
+
+void checkDurangoBc4Mask(int tileMode, int payloadSize) {
+    constexpr int width = 301;
+    constexpr int height = 141;
+    struct Sample {
+        int column;
+        int row;
+        int block1D;
+        int block2D;
+    };
+    constexpr Sample samples[] = {
+        {0, 0, 0, 0}, {2, 4, 36, 1028}, {8, 8, 704, 512},
+        {31, 31, 2175, 1855}, {33, 32, 2817, 4353}, {64, 31, 2474, 3690},
+        {75, 35, 3151, 6319},
+    };
+    QByteArray bytes = durangoSwatch(width, height, 1, tileMode, 3, payloadSize);
 
     std::vector<uint8_t> expected(width * height);
     int coverage = 32;
     for (const Sample &sample : samples) {
         const int block = tileMode == 13 ? sample.block1D : sample.block2D;
-        bytes[payload + block * 8] = static_cast<char>(coverage);
+        bytes[kDurangoPayload + block * 8] = static_cast<char>(coverage);
         const int x = sample.column * 4;
         const int y = sample.row * 4;
         for (int row = y; row < std::min(y + 4, height); ++row) {
@@ -165,9 +174,30 @@ void checkDurangoBc4Mask(int tileMode, int payloadSize) {
             "Durango BC4 coverage differs from the reference tile layout");
 
     bytes.chop(8);
-    u32(36, payloadSize - 8);
-    u32(40, payloadSize - 8);
+    qToLittleEndian<quint32>(payloadSize - 8, bytes.data() + 36);
+    qToLittleEndian<quint32>(payloadSize - 8, bytes.data() + 40);
     require(!fls::decodeSwatchMask(bytes).valid(), "truncated Durango tiled surface accepted");
+}
+
+void checkDurangoBc5Mips() {
+    constexpr int payloadSize = 86016;
+    QByteArray bytes = durangoSwatch(256, 256, 3, 14, 5, payloadSize);
+    bytes[kDurangoPayload + 784 * 16] = 120;
+    bytes[kDurangoPayload + 784 * 16 + 8] = 80;
+    bytes[kDurangoPayload + 65536 + 36 * 16] = 96;
+    bytes[kDurangoPayload + 81920] = 54;
+    const auto images = fls::decodeSwatchMipImages(bytes);
+    require(images.size() == 3, "Durango BC5 mip chain did not decode");
+    require(images[0].width == 256 && images[1].width == 128 && images[2].width == 64,
+            "Durango BC5 mip dimensions changed");
+    const size_t baseSample = (32 * 256 + 16) * 4;
+    require(images[0].rgba[baseSample] == 120 && images[0].rgba[baseSample + 1] == 80,
+            "Durango BC5 macro tile address changed");
+    require(images[1].rgba[(16 * 128 + 8) * 4] == 96 && images[2].rgba[0] == 54,
+            "Durango BC5 lower mip layout changed");
+    qToLittleEndian<quint32>(payloadSize - 16, bytes.data() + 36);
+    qToLittleEndian<quint32>(payloadSize - 16, bytes.data() + 40);
+    require(fls::decodeSwatchMipImages(bytes).empty(), "truncated Durango mip chain accepted");
 }
 
 void checkAuthoredMips() {
@@ -217,6 +247,7 @@ int main(int argc, char **argv) {
         checkSignedBlockChannels();
         checkDurangoBc4Mask(13, 25600);
         checkDurangoBc4Mask(14, 65536);
+        checkDurangoBc5Mips();
         checkAuthoredMips();
         std::vector<std::future<void>> requests;
         for (int index = 0; index < 8; ++index) {

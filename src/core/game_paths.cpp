@@ -271,6 +271,28 @@ QSet<QString> availableCarModelCodes(const QString &gameFolder) {
     return models;
 }
 
+QVector<ShaderArchiveLocation> shaderArchiveLocations(QString shaderPath) {
+    const QString library = QStringLiteral("/_library/shaders/");
+    shaderPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    shaderPath = shaderPath.toLower();
+    const qsizetype marker = shaderPath.indexOf(library);
+    if (marker < 0) return {};
+
+    const QString entry = shaderPath.mid(marker + library.size());
+    QVector<ShaderArchiveLocation> locations;
+    if (shaderPath.left(marker).endsWith(QStringLiteral("/cars"))) {
+        for (qsizetype separator = entry.lastIndexOf(QLatin1Char('/')); separator > 0;
+             separator = entry.lastIndexOf(QLatin1Char('/'), separator - 1)) {
+            locations.push_back({QStringLiteral("_library/shaders/") + entry.left(separator)
+                + QStringLiteral(".zip"), entry.mid(separator + 1), true});
+        }
+        locations.push_back({QStringLiteral("_library/Shaders.zip"), entry, true});
+    }
+    locations.push_back({QStringLiteral("_library/Shaders.zip"), entry});
+
+    return locations;
+}
+
 QString gamePaintMaterialsPrefix() {
     return QStringLiteral("_fmnext/usercustomizable/");
 }

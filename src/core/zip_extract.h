@@ -12,10 +12,16 @@ class QTemporaryDir;
 
 namespace fls {
 
+enum class ZipExtractionContents {
+    All,
+    CarPreview,
+};
+
 bool extractZipArchive(const QString &zipPath, const QString &destinationDir, QString *error = nullptr);
 
 std::shared_ptr<QTemporaryDir> sharedZipExtraction(
-    const QString &zipPath, QString *error = nullptr, bool *reused = nullptr);
+    const QString &zipPath, QString *error = nullptr, bool *reused = nullptr,
+    ZipExtractionContents contents = ZipExtractionContents::All);
 
 QByteArray readZipEntry(const QString &zipPath, const QString &entryPath, QString *error = nullptr);
 

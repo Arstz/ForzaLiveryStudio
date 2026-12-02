@@ -42,7 +42,17 @@ LEVEL_NAMES = {
 }
 
 
-def read_string_table(data, offset):
+def read_terminated_string(data, start, limit, encoding):
+    terminator = "\0".encode(encoding)
+    end = data.find(terminator, start, limit)
+    while end >= 0 and (end - start) % len(terminator):
+        end = data.find(terminator, end + 1, limit)
+    if end < 0:
+        raise ValueError("Missing string terminator")
+    return data[start:end].decode(encoding)
+
+
+def read_string_table(data, offset, encoding="utf-8"):
     if offset < 0 or offset + 12 > len(data):
         raise ValueError("Invalid string-table offset")
     size, text_size, count = struct.unpack_from("<III", data, offset)
@@ -55,10 +65,9 @@ def read_string_table(data, offset):
         key, position = struct.unpack_from("<II", data, offset + 12 + index * 8)
         if position >= text_size:
             raise ValueError("Invalid string position")
-        end = data.find(b"\0", text_start + position, text_end)
-        if end < 0 or key in strings:
+        if key in strings:
             raise ValueError("Invalid string-table entry")
-        strings[key] = data[text_start + position:end].decode("utf-8")
+        strings[key] = read_terminated_string(data, text_start + position, text_end, encoding)
     return strings
 
 

@@ -898,35 +898,26 @@ QHash<QString, std::shared_ptr<fls::ModelMaterial>> loadShaderDefaults(
     QHash<QString, QString> archiveKeys;
     QHash<QString, std::shared_ptr<fls::ModelMaterial>> shaders;
     auto &defaults = materialDefaultsCache();
-    const QString mediaArchive = findMediaResource(sourcePath, QStringLiteral("_library/Shaders.zip"));
-    const QString marker = QStringLiteral("/_library/shaders/");
     for (const QString &path : paths) {
         const QString localPath = assets.resolve(path);
         if (auto shader = loadLocalMaterial(localPath)) {
             shaders.insert(path, std::move(shader));
             continue;
         }
-        const qsizetype start = path.indexOf(marker);
-        if (start < 0) continue;
-        QString entry = path.mid(start + marker.size());
-        QString archive = mediaArchive;
-        if (path.contains(QStringLiteral("/cars/_library/shaders/"))) {
-            const qsizetype separator = entry.lastIndexOf(QLatin1Char('/'));
-            if (separator < 0) continue;
-            const QString relativeArchive = QStringLiteral("_library/shaders/")
-                + entry.left(separator) + QStringLiteral(".zip");
-            archive = findCarResourceArchive(assets, sourcePath, relativeArchive);
-            if (!archive.isEmpty()) entry = entry.mid(separator + 1);
-            else archive = mediaArchive;
+        for (const auto &location : fls::shaderArchiveLocations(path)) {
+            const QString archive = location.carLibrary
+                ? findCarResourceArchive(assets, sourcePath, location.relativeArchive)
+                : findMediaResource(sourcePath, location.relativeArchive);
+            if (archive.isEmpty()) continue;
+            if (!archiveKeys.contains(archive)) archiveKeys.insert(archive, assetFileIdentity(archive));
+            const QString archiveKey = archiveKeys.value(archive);
+            if (!defaults.contains(archiveKey + QLatin1Char('|') + location.entry)
+                && !requests[archive].contains(location.entry)) {
+                requests[archive].push_back(location.entry);
+            }
+            archiveEntries.insert(path, {archiveKey, location.entry});
+            break;
         }
-        if (archive.isEmpty()) continue;
-        if (!archiveKeys.contains(archive)) archiveKeys.insert(archive, assetFileIdentity(archive));
-        const QString archiveKey = archiveKeys.value(archive);
-        if (!defaults.contains(archiveKey + QLatin1Char('|') + entry)
-            && !requests[archive].contains(entry)) {
-            requests[archive].push_back(entry);
-        }
-        archiveEntries.insert(path, {archiveKey, entry});
     }
     for (auto it = requests.cbegin(); it != requests.cend(); ++it) {
         if (!it.value().isEmpty()) cacheMaterialDefaults(it.key(), archiveKeys.value(it.key()), it.value());
@@ -1365,7 +1356,7 @@ std::shared_ptr<PreparedCar> prepareCar(
     std::shared_ptr<QTemporaryDir> extracted;
     bool extractionReused = false;
     if (assetName.suffix().compare(QStringLiteral("zip"), Qt::CaseInsensitive) == 0) {
-        extracted = fls::sharedZipExtraction(path, error, &extractionReused);
+        extracted = fls::sharedZipExtraction(path, error, &extractionReused, fls::ZipExtractionContents::CarPreview);
         if (!extracted) {
             return {};
         }

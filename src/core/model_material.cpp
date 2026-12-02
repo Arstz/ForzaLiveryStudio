@@ -139,14 +139,15 @@ std::vector<ModelMaterialParameter> readParameters(const BundleBlobRecord &blob)
 }
 
 void appendShaderTextures(ModelMaterial &material, const BundleBlobRecord &blob) {
-    if (!blob.isAtLeastVersion(3, 0)) return;
+    const bool hasParameterId = blob.isAtLeastVersion(3, 0);
+    if (!hasParameterId && (blob.versionMajor != 2 || blob.versionMinor != 0)) return;
     Cursor cursor(blob.data);
     const quint16 count = blob.isAtLeastVersion(3, 1) ? cursor.u16() : cursor.u8();
     for (quint16 index = 0; index < count; ++index) {
         ShaderTextureBinding binding;
         binding.nameHash = cursor.u32();
         binding.shaderRegister = cursor.u16();
-        binding.parameterId = cursor.guid();
+        if (hasParameterId) binding.parameterId = cursor.guid();
         material.shaderTextures.push_back(std::move(binding));
     }
 }
@@ -431,18 +432,22 @@ std::optional<quint32> readShaderOpacitySwitch(
         std::pair{kCoatedOpacityEnabled, opacityMap},
         std::pair{kPaintOpacityEnabled, paintOpacityMap},
     };
-    constexpr int kBindingMetadataSize = 18;
-    constexpr int kBindingSize = sizeof(quint32) + kBindingMetadataSize;
+    constexpr int kLegacyBindingMetadataSize = 18;
+    constexpr int kEarlyBindingMetadataSize = 2;
+    const bool earlyMapping = constants.versionMajor == 2 && constants.versionMinor == 0;
+    const bool legacyMapping = constants.versionMajor == 3 && constants.versionMinor == 0;
+    const int metadataSize = earlyMapping ? kEarlyBindingMetadataSize : kLegacyBindingMetadataSize;
+    const int bindingSize = sizeof(quint32) + metadataSize;
 
-    if (constants.versionMajor != 3 || constants.versionMinor != 0 || constants.data.isEmpty()) return {};
+    if ((!earlyMapping && !legacyMapping) || constants.data.isEmpty()) return {};
     Cursor cursor(constants.data);
     std::optional<quint32> opacitySwitch;
     const quint8 count = cursor.u8();
 
-    if (constants.data.size() != 1 + count * kBindingSize) return {};
+    if (constants.data.size() != 1 + count * bindingSize) return {};
     for (int index = 0; index < count; ++index) {
         const quint32 hash = cursor.u32();
-        cursor.skip(kBindingMetadataSize);
+        cursor.skip(metadataSize);
         const auto binding = std::find_if(switchBindings.cbegin(), switchBindings.cend(),
             [hash](const auto &entry) { return entry.first == hash; });
         if (binding == switchBindings.cend()
@@ -776,7 +781,8 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
         || program == QStringLiteral("int_m_ch1normglossalphaemissive.shaderbin");
     const bool metal = firstChannelMetal || program == QStringLiteral("m_ch2normglossalphaemissive.shaderbin")
         || program == QStringLiteral("int_m_ch2normglossalphaemissive.shaderbin");
-    const bool channelTwo = program == QStringLiteral("ch2diffnormglossalphaemissive.shaderbin");
+    const bool channelTwo = program == QStringLiteral("ch2diffnormglossalphaemissive.shaderbin")
+        || (earlyBindings && program == QStringLiteral("int_ch2diffnormglossalpha.shaderbin"));
     const bool channelOne = program == QStringLiteral("ch1diffnormglossalphaemissive.shaderbin")
         || program == QStringLiteral("int_ch1diffnormglossalpha.shaderbin");
     const bool interiorDual = program == QStringLiteral("int_ch1_dualsurface_diffuse.shaderbin");
@@ -790,9 +796,20 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
     LegacyMaterialSurface surface;
     if (program == QStringLiteral("carpaint_standard.shaderbin")) {
         if (!applyLegacyPaintSurface(material, surface, parameters, earlyBindings)) return;
-    } else if (earlyBindings && !metal) {
+    } else if (program == QStringLiteral("lod1interior.shaderbin")) {
+        constexpr quint32 kInteriorLightMap = 34284267;
+        setMaterialColor(material, kWhite);
+        surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
+        surface.diffuseAlpha = true;
+        if (earlyBindings) {
+            surface.glossMap = kEarlyGlossMap;
+            surface.emissionMap = kInteriorLightMap;
+        }
+        setLegacyDiffuseUv(material, parameters.uv(0));
+    } else if (earlyBindings && !metal && !channelOne && !channelTwo) {
         return;
     } else if (metal || channelTwo || channelOne || interiorDual) {
+        constexpr quint32 kEarlyColorTiling = 3248255181;
         constexpr quint32 kEarlyOpacityTiling = 1955985836;
         const bool firstChannel = channelOne || interiorDual || firstChannelMetal;
         const auto sharedUv = parameters.secondChannelUv();
@@ -805,9 +822,9 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
         const auto tint = parameters.color(kSpecularTint, kWhite);
         setLegacySpecular(material, {specular[0] * tint[0], specular[1] * tint[1], specular[2] * tint[2]});
         if (mappedColor) {
-            surface.diffuseMap = kLegacyColorMap;
+            surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
             setMaterialColor(material, parameters.color(interiorDual ? 0x5AE9F6C5 : 0x1F3EB7A9, kWhite));
-            setLegacyDiffuseUv(material, parameters.uv(0, 0x7590AB0C));
+            setLegacyDiffuseUv(material, parameters.uv(0, earlyBindings ? kEarlyColorTiling : 0x7590AB0C));
         } else if (mappedSpecular && (metal || material.metallic > 0.0f)) {
             surface.diffuseMap = earlyBindings ? kEarlySpecularMap : kLegacySpecularMap;
             setMaterialColor(material, specular);
@@ -912,11 +929,6 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
         || program == QStringLiteral("w_int_simplediffuse.shaderbin")
         || program == QStringLiteral("ext_simplemetal.shaderbin")) {
         setLegacySpecular(material, parameters.color(kSimpleSpecularColor, kDielectric));
-    } else if (program == QStringLiteral("lod1interior.shaderbin")) {
-        setMaterialColor(material, kWhite);
-        surface.diffuseMap = kLegacyColorMap;
-        surface.diffuseAlpha = true;
-        setLegacyDiffuseUv(material, parameters.uv(0));
     } else if (program == QStringLiteral("sparetire.shaderbin")) {
         constexpr quint32 kRubberColor = 0xBA9B668F;
         constexpr quint32 kTreadNormal = 0xC751A20B;
@@ -1077,6 +1089,7 @@ std::shared_ptr<ModelMaterial> decodeMaterialFromBundle(
     std::optional<ShaderBindingLayout> bindingLayout;
     const BundleBlobRecord *constantMapping = nullptr;
     bool shaderBundle = false;
+    bool earlyTextureBindings = false;
     bool byteCountTextureBindings = false;
     bool legacyVariants = false;
 
@@ -1098,6 +1111,7 @@ std::shared_ptr<ModelMaterial> decodeMaterialFromBundle(
         } else if (child.tag == bundle_tags::TextureParameterMapping) {
             appendShaderTextures(*material, child);
             shaderBundle = true;
+            earlyTextureBindings = child.versionMajor == 2 && child.versionMinor == 0;
             byteCountTextureBindings = child.versionMajor == 3 && child.versionMinor == 0;
         } else if (child.tag == bundle_tags::ShaderVersion) {
             bindingLayout = child.versionMajor == 1 && child.versionMinor == 1
@@ -1118,7 +1132,9 @@ std::shared_ptr<ModelMaterial> decodeMaterialFromBundle(
     }
     if (shaderBundle) {
         if (!bindingLayout) {
-            if (byteCountTextureBindings) {
+            if (earlyTextureBindings) {
+                bindingLayout = ShaderBindingLayout::EarlyLegacy;
+            } else if (byteCountTextureBindings) {
                 constexpr std::array kLegacyTextureBindings{
                     material_hashes::parameter::kNormalTexture, kLegacyOpacityMap, kLegacyColorMap,
                     kLegacyGlossMap, kLegacyPaintColorMap, kLegacyDamageNormalMap, kDetailNormalMap,
@@ -1133,7 +1149,8 @@ std::shared_ptr<ModelMaterial> decodeMaterialFromBundle(
             }
         }
         material->shaderBindingLayout = bindingLayout;
-        if (byteCountTextureBindings && bindingLayout != ShaderBindingLayout::Current && constantMapping != nullptr) {
+        if ((earlyTextureBindings || byteCountTextureBindings)
+            && bindingLayout != ShaderBindingLayout::Current && constantMapping != nullptr) {
             material->shaderOpacitySwitch = readShaderOpacitySwitch(
                 *constantMapping, material->shaderTextures, bindingLayout == ShaderBindingLayout::EarlyLegacy);
         }

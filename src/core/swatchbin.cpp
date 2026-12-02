@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <utility>
 
@@ -528,17 +530,55 @@ constexpr int kDurangoBlobVersion = 2;
 constexpr int kDurangoHeaderSize = 35;
 constexpr int kDurangoThin1D = 13;
 constexpr int kDurangoThin2D = 14;
-constexpr int kBc4BlockBytes = 8;
+constexpr int kDurangoPitchAlignment = 256;
 
-constexpr std::array kThin1DColumnAddressBits = {1, 4, 16};
-constexpr std::array kThin1DRowAddressBits = {2, 8, 32};
-constexpr std::array kThin2DColumnAddressBits = {1, 4, 16, 32, 96, 128};
-constexpr std::array kThin2DRowAddressBits = {2, 8, 1024, 544, 320};
-constexpr std::array kThin2DColumnBankBits = {256, 512};
-constexpr std::array kThin2DRowBankBits = {384};
+struct DurangoTile {
+    std::array<int, 8> columnBits;
+    std::array<int, 8> rowBits;
+    int width;
+    int height;
+};
 
-template<size_t N>
-int addressBits(int coordinate, const std::array<int, N> &masks) {
+constexpr DurangoTile kDurangoMicroTile = {{1, 4, 16}, {2, 8, 32}, 8, 8};
+constexpr std::array kDurangoMacroTiles = {
+    DurangoTile{{1, 4, 16, 256, 768, 1024, 2048, 4096}, {2, 8, 32, 320, 640, 4096, 2048, 3072}, 128, 64},
+    DurangoTile{{1, 4, 16, 128, 384, 512, 1024, 2048}, {2, 8, 32, 192, 2304, 1024, 1536}, 64, 64},
+    DurangoTile{{1, 4, 16, 64, 192, 256, 512, 1024}, {2, 8, 32, 1088, 640, 768}, 64, 32},
+    DurangoTile{{1, 4, 16, 32, 96, 128, 256, 512}, {2, 8, 1024, 544, 320, 384}, 64, 32},
+    DurangoTile{{1, 4, 512, 16, 48, 64, 128, 256}, {2, 8, 1024, 272, 160, 192}, 64, 32},
+};
+
+struct DurangoElement {
+    int bytes;
+    int extent;
+};
+
+std::optional<DurangoElement> durangoElement(Encoding format) {
+    switch (format) {
+    case Encoding::R8:
+    case Encoding::A8:
+        return DurangoElement{1, 1};
+    case Encoding::R8G8:
+        return DurangoElement{2, 1};
+    case Encoding::R8G8B8A8:
+        return DurangoElement{4, 1};
+    case Encoding::Bc1:
+    case Encoding::UnsignedBc4:
+    case Encoding::SignedBc4:
+        return DurangoElement{8, kBcTileExtent};
+    case Encoding::Bc2:
+    case Encoding::Bc3:
+    case Encoding::UnsignedBc5:
+    case Encoding::SignedBc5:
+    case Encoding::Bc7:
+    case Encoding::Bc7HighQuality:
+        return DurangoElement{16, kBcTileExtent};
+    default:
+        return std::nullopt;
+    }
+}
+
+int addressBits(int coordinate, const std::array<int, 8> &masks) {
     int result = 0;
     for (int mask : masks) {
         if ((coordinate & 1) != 0) {
@@ -550,49 +590,68 @@ int addressBits(int coordinate, const std::array<int, N> &masks) {
     return result;
 }
 
-int durangoBc4TileOffset(int column, int row, bool macroTiled) {
-    if (!macroTiled) {
-        return addressBits(column, kThin1DColumnAddressBits)
-            ^ addressBits(row, kThin1DRowAddressBits);
-    }
-
-    return addressBits(column, kThin2DColumnAddressBits)
-        ^ addressBits(row, kThin2DRowAddressBits)
-        ^ addressBits(column >> kThin2DColumnAddressBits.size(), kThin2DColumnBankBits)
-        ^ addressBits(row >> kThin2DRowAddressBits.size(), kThin2DRowBankBits);
+int ceilDivide(int value, int divisor) {
+    return (value + divisor - 1) / divisor;
 }
 
-QByteArray detileDurangoBc4(QByteArrayView data, int width, int height, bool macroTiled) {
-    const int blocksWide = (width + kBcTileExtent - 1) / kBcTileExtent;
-    const int blocksHigh = (height + kBcTileExtent - 1) / kBcTileExtent;
-    const int tileWidth = 1 << (macroTiled ? kThin2DColumnAddressBits.size() : kThin1DColumnAddressBits.size());
-    const int tileHeight = 1 << (macroTiled ? kThin2DRowAddressBits.size() : kThin1DRowAddressBits.size());
-    const int tilesWide = (blocksWide + tileWidth - 1) / tileWidth;
-    const int tilesHigh = (blocksHigh + tileHeight - 1) / tileHeight;
-    const int blocksPerTile = tileWidth * tileHeight;
-    const qint64 tiledSize = static_cast<qint64>(tilesWide) * tilesHigh * blocksPerTile * kBc4BlockBytes;
+struct DurangoMip {
+    const DurangoTile &tile;
+    int columns;
+    int rows;
+    int pitch;
+    int paddedRows;
 
-    if (data.size() < tiledSize) {
-        return {};
+    qint64 tiledSize(int elementBytes) const {
+        return static_cast<qint64>(pitch) * paddedRows * elementBytes;
     }
-    QByteArray linear(static_cast<qsizetype>(blocksWide) * blocksHigh * kBc4BlockBytes, Qt::Uninitialized);
+};
+
+DurangoMip durangoMipLayout(int width, int height, int mipCount, int level, int tileMode,
+                            const DurangoElement &element) {
+    const auto &macroTile = kDurangoMacroTiles[std::countr_zero(static_cast<unsigned>(element.bytes))];
+    const int baseColumns = ceilDivide(width, element.extent);
+    const int columns = ceilDivide((std::max)(1, width >> level), element.extent);
+    const int rows = ceilDivide((std::max)(1, height >> level), element.extent);
+    const int mipColumns = mipCount > 1
+        ? (std::max)(1, static_cast<int>(std::bit_ceil(static_cast<unsigned>(baseColumns))) >> level) : columns;
+    const int mipRows = mipCount > 1 ? static_cast<int>(std::bit_ceil(static_cast<unsigned>(rows))) : rows;
+    const int pitch = tileMode == kDurangoThin2D ? (std::max)(mipColumns, macroTile.width >> level) : mipColumns;
+    const bool macroTiled = tileMode == kDurangoThin2D
+        && (level == 0 || (pitch >= macroTile.width && mipRows >= macroTile.height));
+    const DurangoTile &tile = macroTiled ? macroTile : kDurangoMicroTile;
+    const int paddedRows = ceilDivide(mipRows, tile.height) * tile.height;
+    const int pitchAlignment = macroTiled ? tile.width : (std::max)(tile.width,
+        kDurangoPitchAlignment / std::gcd(kDurangoPitchAlignment, paddedRows * element.bytes));
+
+    return {tile, columns, rows, ceilDivide(pitch, pitchAlignment) * pitchAlignment, paddedRows};
+}
+
+QByteArray detileDurangoMip(QByteArrayView data, const DurangoMip &mip, int elementBytes) {
+    QByteArray linear(static_cast<qsizetype>(mip.columns) * mip.rows * elementBytes, Qt::Uninitialized);
+    std::vector<int> columnOffsets(mip.columns);
+    const auto &tile = mip.tile;
+    const int tilesWide = mip.pitch / tile.width;
+    const int elementsPerTile = tile.width * tile.height;
     char *destination = linear.data();
-    for (int row = 0; row < blocksHigh; ++row) {
-        const int tileRow = (row / tileHeight) * tilesWide;
-        for (int column = 0; column < blocksWide; ++column) {
-            const int tile = tileRow + column / tileWidth;
-            const qsizetype block = static_cast<qsizetype>(tile) * blocksPerTile
-                + durangoBc4TileOffset(column, row, macroTiled);
-            std::memcpy(destination, data.data() + block * kBc4BlockBytes, kBc4BlockBytes);
-            destination += kBc4BlockBytes;
+    for (int column = 0; column < mip.columns; ++column) {
+        columnOffsets[column] = addressBits(column, tile.columnBits);
+    }
+    for (int row = 0; row < mip.rows; ++row) {
+        const int tileRow = (row / tile.height) * tilesWide;
+        const int rowOffset = addressBits(row, tile.rowBits);
+        for (int column = 0; column < mip.columns; ++column) {
+            const qsizetype tileIndex = tileRow + column / tile.width;
+            const qsizetype element = tileIndex * elementsPerTile + (columnOffsets[column] ^ rowOffset);
+            std::memcpy(destination, data.data() + element * elementBytes, elementBytes);
+            destination += elementBytes;
         }
     }
 
     return linear;
 }
 
-std::optional<TextureSurface> readDurangoMaskSurface(const QByteArray &bytes, int header,
-                                                     QByteArrayView payload, QString *error) {
+std::optional<TextureSurface> readDurangoSurface(const QByteArray &bytes, int header,
+                                                 QByteArrayView payload, int mipIndex, QString *error) {
     TextureSurface surface;
     const int width = readLeU16(bytes, header + 16);
     const int height = readLeU16(bytes, header + 18);
@@ -608,26 +667,39 @@ std::optional<TextureSurface> readDurangoMaskSurface(const QByteArray &bytes, in
     const int encoding = (flags >> 5) & 0x3f;
     const int transcoding = (flags >> 11) & 0x3f;
     const int format = transcoding > 1 ? transcoding - 2 : encoding;
+    const auto element = durangoElement(static_cast<Encoding>(format));
     constexpr quint32 kCubeOrVolume = (1u << 25) | (1u << 26);
+    constexpr int kMaxMipCount = std::numeric_limits<quint16>::digits;
 
     if (width <= 0 || height <= 0 || depth != 1 || (flags & kCubeOrVolume) != 0
         || tiledWidth != width || tiledHeight != height || tiledDepth != 1
-        || mipCount != 1 || tiledMipCount != 1 || tiledMipOffset != 0) {
+        || mipCount <= 0 || mipCount > kMaxMipCount || tiledMipCount != mipCount || tiledMipOffset != 0) {
         setError(error, QStringLiteral("unsupported Xbox swatchbin dimensions or mip layout"));
         return std::nullopt;
     }
-    if (format != static_cast<int>(Encoding::UnsignedBc4) || (tileMode != kDurangoThin1D && tileMode != kDurangoThin2D)) {
+    if (!element || (tileMode != kDurangoThin1D && tileMode != kDurangoThin2D)) {
         setError(error, QStringLiteral("unsupported Xbox swatchbin encoding %1 or tile mode %2").arg(format).arg(tileMode));
         return std::nullopt;
     }
-    surface.pixels = detileDurangoBc4(payload, width, height, tileMode == kDurangoThin2D);
-    if (surface.pixels.isEmpty()) {
+    if (mipIndex < 0 || mipIndex >= mipCount) {
+        setError(error, QStringLiteral("swatchbin mip level unavailable"));
+        return std::nullopt;
+    }
+    qint64 offset = 0;
+    for (int level = 0; level < mipIndex; ++level) {
+        offset += durangoMipLayout(width, height, mipCount, level, tileMode, *element).tiledSize(element->bytes);
+    }
+    const auto mip = durangoMipLayout(width, height, mipCount, mipIndex, tileMode, *element);
+    const qint64 size = mip.tiledSize(element->bytes);
+    if (offset + size > payload.size()) {
         setError(error, QStringLiteral("Xbox swatchbin tiled data truncated"));
         return std::nullopt;
     }
-    surface.width = width;
-    surface.height = height;
+    surface.pixels = detileDurangoMip(payload.sliced(offset, size), mip, element->bytes);
+    surface.width = (std::max)(1, width >> mipIndex);
+    surface.height = (std::max)(1, height >> mipIndex);
     surface.formatEncoded = format;
+    surface.mipCount = mipCount;
 
     return surface;
 }
@@ -699,12 +771,7 @@ std::optional<TextureSurface> readTextureSurface(const QByteArray &bytes, QStrin
                 setError(error, QStringLiteral("swatchbin missing Xbox TXCH header"));
                 return std::nullopt;
             }
-            if (mipIndex != 0) {
-                setError(error, QStringLiteral("swatchbin mip level unavailable"));
-                return std::nullopt;
-            }
-
-            return readDurangoMaskSurface(bytes, txchData, QByteArrayView(bytes).sliced(dataOffset, sizeToRead), error);
+            return readDurangoSurface(bytes, txchData, QByteArrayView(bytes).sliced(dataOffset, sizeToRead), mipIndex, error);
         }
         if (txchData < 0 || txchData + 64 > bytes.size()) {
             setError(error, QStringLiteral("swatchbin missing TXCH header"));

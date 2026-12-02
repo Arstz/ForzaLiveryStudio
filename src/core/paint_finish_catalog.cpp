@@ -68,6 +68,7 @@ enum class FinishUvProfile {
     Standard,
     Weave,
     LegacyPaint,
+    LegacyColorShift,
     LegacyWeave,
     LegacyMetal,
     LegacyPolishedMetal,
@@ -177,6 +178,7 @@ FinishUvProfile finishUvProfile(const QString &shaderPath) {
     if (program == QStringLiteral("car_standard_user.shaderbin")) return FinishUvProfile::Standard;
     if (program == QStringLiteral("car_carbonfiber_user.shaderbin")) return FinishUvProfile::Weave;
     if (program == QStringLiteral("carpaint_user.shaderbin")) return FinishUvProfile::LegacyPaint;
+    if (program == QStringLiteral("carpaint_colorshift_user.shaderbin")) return FinishUvProfile::LegacyColorShift;
     if (program == QStringLiteral("clc_metalch2normalch1mask.shaderbin")) return FinishUvProfile::LegacyWeave;
     if (program == QStringLiteral("carpaint_user_metals.shaderbin")) return FinishUvProfile::LegacyMetal;
     if (program == QStringLiteral("carpaint_user_hgm.shaderbin")) return FinishUvProfile::LegacyPolishedMetal;
@@ -230,26 +232,28 @@ QHash<QString, std::shared_ptr<ModelMaterial>> loadFinishShaderDefaults(
     QHash<QString, ShaderSource> sources;
     QHash<QString, QStringList> requests;
     QHash<QString, std::shared_ptr<ModelMaterial>> defaults;
+    QHash<QString, QStringList> archives;
+    const auto archivesFor = [&](const QString &relativePath) -> const QStringList & {
+        const auto found = archives.constFind(relativePath);
 
-    const QString prefix = QStringLiteral("/_library/shaders/");
+        return found != archives.cend() ? found.value()
+            : archives.insert(relativePath, paintArchives(gameFolder, relativePath)).value();
+    };
+
     for (const auto &material : materials) {
         const QString path = finishShaderPath(*material);
-        if (sources.contains(path) || finishUvProfile(path) == FinishUvProfile::Generic) continue;
-        const qsizetype start = path.indexOf(prefix);
-        if (start < 0) continue;
-        QString entry = path.mid(start + prefix.size());
-        QString archive = QStringLiteral("_library/Shaders.zip");
-        if (path.contains(QStringLiteral("/cars") + prefix)) {
-            const qsizetype separator = entry.indexOf(QLatin1Char('/'));
-            if (separator < 0) continue;
-            archive = QStringLiteral("Cars/_library/shaders/") + entry.left(separator) + QStringLiteral(".zip");
-            entry = entry.mid(separator + 1);
+        if (sources.contains(path)) continue;
+        for (const auto &location : shaderArchiveLocations(path)) {
+            const QString archive = location.carLibrary
+                ? QStringLiteral("Cars/") + location.relativeArchive : location.relativeArchive;
+            if (archivesFor(archive).isEmpty()) continue;
+            sources.insert(path, {archive, location.entry});
+            requests[archive].push_back(location.entry);
+            break;
         }
-        sources.insert(path, {archive, entry});
-        requests[archive].push_back(entry);
     }
     for (auto request = requests.cbegin(); request != requests.cend(); ++request) {
-        const auto blobs = readPaintArchiveEntries(paintArchives(gameFolder, request.key()), request.value());
+        const auto blobs = readPaintArchiveEntries(archivesFor(request.key()), request.value());
         for (const QString &entry : request.value()) {
             if (auto decoded = decodeFinishMaterial(blobs.value(entry))) {
                 defaults.insert(request.key() + QLatin1Char('|') + entry, std::move(decoded));
@@ -448,6 +452,9 @@ void applyFinishUvMappings(PaintFinishRender &render, const ModelMaterial &mater
         break;
     case FinishUvProfile::LegacyPolishedMetal:
         break;
+    case FinishUvProfile::LegacyColorShift:
+        render.normalUv = {finishTiling(material, detailTiling, mapping.tiling), kSecondUvChannel};
+        break;
     case FinishUvProfile::LegacyPearl:
         render.normalUv = {finishTiling(material, detailTiling, mapping.tiling), kSecondUvChannel};
         if (earlyBindings) {
@@ -528,6 +535,8 @@ void applyFinishSurface(PaintFinishRender &render, const ModelMaterial &material
         break;
     case FinishUvProfile::Generic:
     case FinishUvProfile::Weave:
+    case FinishUvProfile::LegacyPaint:
+    case FinishUvProfile::LegacyColorShift:
         break;
     }
 }

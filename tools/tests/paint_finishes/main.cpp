@@ -87,6 +87,45 @@ void checkLampGlassOpacityFallback() {
             "disabled opacity map changed the clear-lens fallback");
 }
 
+void checkEarlyTextureBindings() {
+    constexpr quint32 colorMap = 1842973913;
+    constexpr quint32 opacityMap = 1473893534;
+    constexpr quint32 opacitySwitch = 2797540840;
+    constexpr int recordSize = 6;
+    constexpr int mappingStart = 68;
+    constexpr int constantsStart = mappingStart + 1 + 2 * recordSize;
+    QByteArray bytes(constantsStart + 1 + recordSize, '\0');
+    const auto field = [&](int offset, quint32 value) { qToLittleEndian(value, bytes.data() + offset); };
+    field(0, fls::bundle_tags::Bundle);
+    bytes[4] = bytes[5] = 1;
+    field(16, 2);
+    field(20, fls::bundle_tags::TextureParameterMapping);
+    bytes[24] = 2;
+    field(32, mappingStart);
+    field(36, constantsStart - mappingStart);
+    field(40, constantsStart - mappingStart);
+    field(44, fls::bundle_tags::ConstantBufferMapping);
+    bytes[48] = 2;
+    field(56, constantsStart);
+    field(60, 1 + recordSize);
+    field(64, 1 + recordSize);
+    bytes[mappingStart] = 2;
+    field(mappingStart + 1, colorMap);
+    field(mappingStart + 1 + recordSize, opacityMap);
+    bytes[constantsStart] = 1;
+    field(constantsStart + 1, opacitySwitch);
+
+    const auto shader = fls::decodeMaterialBundle(bytes);
+    require(shader && shader->shaderBindingLayout == fls::ShaderBindingLayout::EarlyLegacy
+            && shader->shaderTextures.size() == 2 && shader->shaderOpacitySwitch == opacitySwitch,
+            "early shader lost its texture or opacity binding");
+    fls::ModelMaterial instance;
+    instance.linkedPaths = {QStringLiteral("lod1interior.shaderbin")};
+    const auto resolved = fls::mergeModelMaterialDefaults(*shader, instance);
+    require(resolved->legacySurface && resolved->legacySurface->diffuseMap == colorMap
+            && !resolved->opacityTextureEnabled, "early interior lost its color map or opacity switch");
+}
+
 void checkLegacyShaderMappings() {
     using Type = fls::ModelMaterialParameterType;
     const auto shader = [](std::optional<quint8> version) {
@@ -635,6 +674,7 @@ int main(int argc, char **argv) {
     try {
         checkSamplerDefaults();
         checkLampGlassOpacityFallback();
+        checkEarlyTextureBindings();
         checkLegacyShaderMappings();
         checkStandardShaderMappings();
         checkCrossGameFinishCodes();
