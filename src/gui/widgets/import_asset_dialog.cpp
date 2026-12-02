@@ -26,7 +26,7 @@ constexpr int kPathRole = Qt::UserRole;
 constexpr int kAssetRole = Qt::UserRole + 1;
 constexpr int kMotorsportRole = Qt::UserRole + 2;
 constexpr int kBaseTextRole = Qt::UserRole + 3;
-constexpr int kNameRole = Qt::UserRole + 4;
+constexpr int kSearchFieldsRole = Qt::UserRole + 4;
 constexpr int kKindRole = Qt::UserRole + 5;
 constexpr int kThumbnailRole = Qt::UserRole + 6;
 constexpr int kWgsAssetIndexRole = Qt::UserRole + 7;
@@ -45,6 +45,7 @@ constexpr int kThumbnailCacheWidth = 512;
 constexpr int kAssetRowHeight = 104;
 constexpr int kFolderRowPadding = 12;
 constexpr bool kShowGenericForzaFoldersDefault = true;
+const auto kBrowseHint = QStringLiteral("Open a folder or select an import asset.");
 
 enum class AssetKind {
     None,
@@ -74,11 +75,19 @@ struct AssetInfo {
     QString date;
     QString thumbnailPath;
     QString payloadPath;
+    int carId = 0;
 
     bool valid() const { return kind != AssetKind::None; }
     bool motorsport() const {
         return kind == AssetKind::MotorsportGroup || kind == AssetKind::MotorsportLivery;
     }
+};
+
+struct LiveryDetails {
+    QString creator;
+    QString carName;
+    QString model;
+    QString manufacturer;
 };
 
 using FilePathIndex = QHash<QString, QString>;
@@ -132,17 +141,28 @@ QString findThumbnail(const QDir &directory) {
     return {};
 }
 
-QString liveryDetails(const QString &path) {
+LiveryDetails liveryDetails(const QString &path, int headerCarId) {
+    LiveryDetails details;
+    int carId = headerCarId;
+
     try {
         const auto livery = fls::readLiveryPayload(path);
-        if (!livery.creatorName.isEmpty()) {
-            return livery.creatorName;
-        }
-
-        return sharedCarRegistry().displayName(livery.carId);
+        details.creator = livery.creatorName.trimmed();
+        if (livery.carId > 0) carId = livery.carId;
     } catch (const std::exception &) {
     }
-    return {};
+    if (carId > 0) {
+        const auto &registry = sharedCarRegistry();
+        const auto &cars = registry.entries();
+        const auto car = std::ranges::find(cars, carId, &CarRegistry::Entry::id);
+        details.carName = registry.displayName(carId);
+        if (car != cars.end()) {
+            details.model = car->modelName;
+            details.manufacturer = car->manufacturer;
+        }
+    }
+
+    return details;
 }
 
 void readHeaderMetadata(const QString &headerPath, AssetInfo &asset) {
@@ -159,6 +179,7 @@ void readHeaderMetadata(const QString &headerPath, AssetInfo &asset) {
         asset.name = metadata.name.trimmed();
         asset.description = metadata.description.trimmed();
         asset.creator = metadata.creatorName.trimmed();
+        if (metadata.hasCarId) asset.carId = static_cast<int>(metadata.carId);
         if (metadata.year != 0 && metadata.month != 0) {
             asset.date = QStringLiteral("%1-%2")
                              .arg(metadata.year, 4, 10, QLatin1Char('0'))
@@ -205,6 +226,7 @@ AssetInfo inspectAsset(const QString &path) {
 
     if (isNonEmptyFile(cLivery)) {
         asset.kind = AssetKind::HorizonLivery;
+        asset.payloadPath = cLivery;
     } else if (isNonEmptyFile(cGroup)) {
         asset.kind = AssetKind::HorizonGroup;
     } else if (!header.isEmpty() && isNonEmptyFile(data)) {
@@ -213,6 +235,7 @@ AssetInfo inspectAsset(const QString &path) {
             const QByteArray bytes = dataFile.readAll();
             if (fls::isLiveryAsset(bytes)) {
                 asset.kind = AssetKind::MotorsportLivery;
+                asset.payloadPath = data;
             } else if (bytes.startsWith("gyvl")) {
                 asset.kind = AssetKind::MotorsportGroup;
             }
@@ -294,6 +317,18 @@ QString assetDisplayText(const QString &name, const AssetInfo &asset) {
     }
 
     return lines.join(QLatin1Char('\n'));
+}
+
+bool matchesFilters(const QListWidgetItem &item, const QString &search, int type) {
+    const auto kind = static_cast<AssetKind>(item.data(kKindRole).toInt());
+    const bool typeMatches = type == 0 || kind == AssetKind::None
+        || (type == 1 && isLiveryKind(kind)) || (type == 2 && isGroupKind(kind));
+    if (!typeMatches || search.isEmpty()) return typeMatches;
+    const QStringList fields = item.data(kSearchFieldsRole).toStringList();
+
+    return std::ranges::any_of(fields, [&](const QString &field) {
+        return field.contains(search, Qt::CaseInsensitive);
+    });
 }
 
 QImage readThumbnail(const QString &path) {
@@ -613,7 +648,8 @@ public:
 
         auto *filters = new QHBoxLayout();
         searchEdit_ = new QLineEdit(this);
-        searchEdit_->setPlaceholderText(QStringLiteral("Search by name"));
+        searchEdit_->setPlaceholderText(QStringLiteral(
+            "Search by name, creator, description, car model, or manufacturer"));
         searchEdit_->setClearButtonEnabled(true);
         typeFilter_ = new QComboBox(this);
         typeFilter_->addItems({QStringLiteral("All"), QStringLiteral("Livery"), QStringLiteral("Group")});
@@ -653,7 +689,7 @@ public:
             QStringLiteral("import/sourceBrowserGridView"), true).toBool(),
             false);
 
-        hint_ = new QLabel(QStringLiteral("Open a folder or select an import asset."), this);
+        hint_ = new QLabel(kBrowseHint, this);
         hint_->setTextFormat(Qt::PlainText);
         hint_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         hint_->setWordWrap(true);
@@ -776,8 +812,9 @@ private:
     struct AssetDetailsRequest {
         QString assetPath;
         QString thumbnailPath;
-        AssetKind kind = AssetKind::None;
         QString payloadPath;
+        AssetKind kind = AssetKind::None;
+        int headerCarId = 0;
     };
 
     void setGridView(bool enabled, bool persist = true) {
@@ -822,7 +859,7 @@ private:
         item->setData(kAssetRole, asset.valid());
         item->setData(kMotorsportRole, asset.motorsport());
         item->setData(kBaseTextRole, text);
-        item->setData(kNameRole, name);
+        item->setData(kSearchFieldsRole, QStringList{name, asset.creator, asset.description.simplified()});
         item->setData(kKindRole, static_cast<int>(asset.kind));
         item->setData(kDescriptionRole, asset.description);
 
@@ -912,7 +949,7 @@ private:
                     }
                     const QString text = assetDisplayText(name, asset);
                     detailsRequests.push_back({
-                        wgsAsset.payloadPath, wgsAsset.thumbnailPath, asset.kind});
+                        wgsAsset.payloadPath, wgsAsset.thumbnailPath, wgsAsset.payloadPath, asset.kind, asset.carId});
 
                     auto *item = addAssetItem(folderIcon, text, wgsAsset.payloadPath, name, asset);
                     item->setData(kWgsAssetIndexRole, index);
@@ -958,8 +995,9 @@ private:
                         detailsRequests.push_back({
                             folder.absoluteFilePath(),
                             asset.thumbnailPath,
-                            asset.kind,
                             asset.payloadPath,
+                            asset.kind,
+                            asset.carId,
                         });
                     }
                 }
@@ -985,7 +1023,7 @@ private:
                 }
                 const QString text = assetDisplayText(name, asset);
                 detailsRequests.push_back({
-                    file.absoluteFilePath(), asset.thumbnailPath, asset.kind});
+                    file.absoluteFilePath(), asset.thumbnailPath, file.absoluteFilePath(), asset.kind, asset.carId});
 
                 auto *item = addAssetItem(folderIcon, text, file.absoluteFilePath(), name, asset);
                 item->setToolTip(QDir::toNativeSeparators(file.absoluteFilePath()));
@@ -1030,14 +1068,7 @@ private:
         int visibleCount = 0;
         for (int row = 0; row < list_->count(); ++row) {
             QListWidgetItem *item = list_->item(row);
-            const AssetKind kind = static_cast<AssetKind>(item->data(kKindRole).toInt());
-            const bool folder = kind == AssetKind::None;
-            const bool livery = isLiveryKind(kind);
-            const bool group = isGroupKind(kind);
-            const bool nameMatches = search.isEmpty()
-                || item->data(kNameRole).toString().contains(search, Qt::CaseInsensitive);
-            const bool typeMatches = type == 0 || folder || (type == 1 && livery) || (type == 2 && group);
-            const bool visible = nameMatches && typeMatches;
+            const bool visible = matchesFilters(*item, search, type);
             item->setHidden(!visible);
             visibleCount += visible ? 1 : 0;
         }
@@ -1049,7 +1080,7 @@ private:
             buttons_->button(QDialogButtonBox::Open)->setEnabled(false);
             hint_->setText(QStringLiteral("No matching folders or assets."));
         } else if (list_->currentItem() == nullptr) {
-            hint_->setText(QStringLiteral("Open a folder or select an import asset."));
+            hint_->setText(kBrowseHint);
         }
     }
 
@@ -1073,9 +1104,8 @@ private:
         }
         if (isLiveryKind(request.kind)) {
             QThreadPool::globalInstance()->start([dialog, request, generation]() {
-                const QString details = liveryDetails(
-                    request.payloadPath.isEmpty() ? request.assetPath : request.payloadPath);
-                if (details.isEmpty()) {
+                const auto details = liveryDetails(request.payloadPath, request.headerCarId);
+                if (details.creator.isEmpty() && details.carName.isEmpty()) {
                     return;
                 }
                 QMetaObject::invokeMethod(
@@ -1091,7 +1121,7 @@ private:
     }
 
     void applyAssetDetails(const QString &assetPath, quint64 generation,
-                           const QImage &image, const QString &details) {
+                           const QImage &image, const LiveryDetails &details) {
         if (generation != thumbnailGeneration_) {
             return;
         }
@@ -1104,15 +1134,23 @@ private:
                         item->setIcon(QIcon(QPixmap::fromImage(image)));
                     }
                 }
-                if (!details.isEmpty()) {
+                if (!details.creator.isEmpty() || !details.carName.isEmpty()) {
+                    QStringList fields = item->data(kSearchFieldsRole).toStringList();
+                    fields += {details.creator, details.carName, details.model, details.manufacturer};
+                    item->setData(kSearchFieldsRole, fields);
+                    const QString &label = details.creator.isEmpty() ? details.carName : details.creator;
                     QStringList lines = item->data(kBaseTextRole)
                                             .toString().split(QLatin1Char('\n'));
                     if (lines.size() < 2) {
-                        lines.push_back(details);
+                        lines.push_back(label);
                     } else {
-                        lines[1] += QStringLiteral("  |  %1").arg(details);
+                        lines[1] += QStringLiteral("  |  %1").arg(label);
                     }
                     item->setText(lines.join(QLatin1Char('\n')));
+                    if (item->isHidden() && matchesFilters(*item, searchEdit_->text().trimmed(), typeFilter_->currentIndex())) {
+                        item->setHidden(false);
+                        if (list_->currentItem() == nullptr) hint_->setText(kBrowseHint);
+                    }
                 }
                 return;
             }
@@ -1139,7 +1177,7 @@ private:
         buttons_->button(QDialogButtonBox::Open)->setEnabled(asset);
         if (!asset) {
             hint_->setText(item == nullptr
-                               ? QStringLiteral("Open a folder or select an import asset.")
+                               ? kBrowseHint
                                : QStringLiteral("Double-click to open this folder."));
             return;
         }
