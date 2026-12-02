@@ -706,36 +706,6 @@ bool LiningTool::handlePress(QMouseEvent *event) {
     }
     ProjectCanvas &c = canvas_;
     const QPointF world = c.screenToWorld(event->position());
-    const auto capHit = c.liningCapHandleAtScreen(event->position());
-    if (capHit.valid()) {
-        c.beginPathEdit(c.lining_);
-        if (event->button() == Qt::RightButton) {
-            c.lining_.points[capHit.pointIndex].endCap = 0.0;
-            c.commitPathEdit(c.lining_);
-        } else {
-            c.lining_.dragPoint = capHit.pointIndex;
-            c.lining_.dragHandle = 3;
-        }
-        c.refreshLiningInteractionHint(event->position(), event->modifiers());
-        event->accept();
-        return true;
-    }
-    const auto widthHit = c.liningWidthHandleAtScreen(event->position());
-
-    if (widthHit.valid()) {
-        c.beginPathEdit(c.lining_);
-        if (event->button() == Qt::RightButton) {
-            c.lining_.points[widthHit.pointIndex].strokeWidth = c.lining_.strokeWidth;
-            c.commitPathEdit(c.lining_);
-        } else {
-            c.lining_.dragPoint = widthHit.pointIndex;
-            c.lining_.dragHandle = widthHit.handle;
-        }
-        c.refreshLiningInteractionHint(event->position(), event->modifiers());
-        c.updateCursorForPoint(event->position());
-        event->accept();
-        return true;
-    }
 
     if (c.lining_.closed) {
         c.refreshLiningInteractionHint(event->position(), event->modifiers());
@@ -760,7 +730,6 @@ bool LiningTool::handlePress(QMouseEvent *event) {
         if ((event->modifiers() & Qt::AltModifier) && pointIndex >= 0) {
             c.beginPathEdit(c.lining_);
             c.lining_.dragPoint = pointIndex;
-            c.lining_.dragHandle = 0;
             c.lining_.dragOffsetWorld = c.lining_.points[pointIndex].position - world;
             c.updateCursorForPoint(event->position());
             event->accept();
@@ -832,19 +801,7 @@ bool LiningTool::handleMove(QMouseEvent *event) {
         return false;
     }
     auto &point = c.lining_.points[c.lining_.dragPoint];
-    if (c.lining_.dragHandle == 3) {
-        const QPointF outward = liningEndpointDirection(c.lining_.points, c.lining_.dragPoint);
-        const double offset = c.camera_.worldPerPixel() * ProjectCanvas::kLiningWidthHandleOffsetPixels;
-        const double distance = QPointF::dotProduct(c.screenToWorld(event->position()) - point.position, outward) - offset;
-        const double radius = liningPointWidth(point, c.lining_.strokeWidth) * 0.5;
-        point.endCap = std::clamp(distance / radius, -2.0, 2.0);
-    } else if (c.lining_.dragHandle != 0) {
-        const double distance = std::abs(QPointF::dotProduct(c.screenToWorld(event->position()) - point.position,
-            c.liningWidthNormal(c.lining_.dragPoint))) - c.camera_.worldPerPixel() * ProjectCanvas::kLiningWidthHandleOffsetPixels;
-        point.strokeWidth = std::clamp(distance * 2.0, ProjectCanvas::kMinimumLiningWidth, ProjectCanvas::kMaximumLiningWidth);
-    } else {
-        point.position = c.screenToWorld(event->position()) + c.lining_.dragOffsetWorld;
-    }
+    point.position = c.screenToWorld(event->position()) + c.lining_.dragOffsetWorld;
     c.validateLiningInteraction();
     c.refreshLiningInteractionHint(event->position(), event->modifiers());
     c.updateCursorForPoint(event->position());
@@ -858,16 +815,7 @@ bool LiningTool::handleWheel(QWheelEvent *event) {
         event->accept();
         return true;
     }
-    const auto cap = canvas_.liningCapHandleAtScreen(event->position());
-    if (cap.valid()) {
-        canvas_.beginPathEdit(canvas_.lining_);
-        auto &point = canvas_.lining_.points[cap.pointIndex];
-        point.endCap = std::clamp(point.endCap + steps * 0.1, -2.0, 2.0);
-        canvas_.commitPathEdit(canvas_.lining_);
-        canvas_.refreshLiningInteractionHint(event->position(), event->modifiers());
-    } else {
-        canvas_.adjustLiningWidth(steps * 0.5, event->position());
-    }
+    canvas_.adjustLiningWidth(steps * 0.5, event->position());
     event->accept();
     return true;
 }
@@ -878,7 +826,6 @@ bool LiningTool::handleRelease(QMouseEvent *event) {
         return false;
     }
     c.lining_.dragPoint = -1;
-    c.lining_.dragHandle = 0;
     c.validateLiningInteraction();
     c.commitPathEdit(c.lining_);
     c.refreshLiningInteractionHint(event->position(), event->modifiers());
@@ -893,13 +840,6 @@ bool LiningTool::handleDoubleClick(QMouseEvent *event) {
     }
     ProjectCanvas &c = canvas_;
     if (c.lining_.closed) {
-        const auto cap = c.liningCapHandleAtScreen(event->position());
-        if (cap.valid()) {
-            c.beginPathEdit(c.lining_);
-            c.lining_.points[cap.pointIndex].endCap = 0.0;
-            c.commitPathEdit(c.lining_);
-            c.refreshLiningInteractionHint(event->position(), event->modifiers());
-        }
         event->accept();
         return true;
     }
@@ -922,8 +862,6 @@ bool LiningTool::handleDoubleClick(QMouseEvent *event) {
 }
 
 Qt::CursorShape LiningTool::idleCursorShape(const QPointF &point) const {
-    if (canvas_.liningWidthHandleAtScreen(point).valid() || canvas_.liningCapHandleAtScreen(point).valid())
-        return Qt::SizeAllCursor;
     if (canvas_.lining_.closed
         && (QGuiApplication::keyboardModifiers() & Qt::AltModifier)
         && canvas_.pointAtScreen(canvas_.lining_.points, point) >= 0) {

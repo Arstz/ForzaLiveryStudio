@@ -1233,15 +1233,6 @@ double ProjectCanvas::liningWidth() const {
 }
 
 void ProjectCanvas::adjustLiningWidth(double delta, const QPointF &screenPoint) {
-    const auto hit = liningWidthHandleAtScreen(screenPoint);
-    if (hit.valid()) {
-        beginPathEdit(lining_);
-        auto &point = lining_.points[hit.pointIndex];
-        point.strokeWidth = std::clamp(liningPointWidth(point, lining_.strokeWidth) + delta, kMinimumLiningWidth, kMaximumLiningWidth);
-        commitPathEdit(lining_);
-        refreshLiningInteractionHint(screenPoint, QGuiApplication::keyboardModifiers());
-        return;
-    }
     setLiningWidth(lining_.strokeWidth + delta);
     refreshLiningInteractionHint(screenPoint, QGuiApplication::keyboardModifiers());
 }

@@ -20,6 +20,7 @@ struct Sample {
     Point center;
     Point across;
     double width = 1.0;
+    double areaWeight = 0.0;
 };
 
 struct Job {
@@ -41,9 +42,21 @@ struct Section {
     bool covered = false;
 };
 
+struct SectionRay {
+    Point origin;
+    Point direction;
+    double lengthSquared;
+};
+
+struct Crossing {
+    double offset;
+    int winding;
+};
+
 struct Score {
     double deviation = 0.0;
     double widthError = 0.0;
+    double ribbonError = 0.0;
     int gaps = 0;
 };
 
@@ -57,33 +70,47 @@ FLS_LINING_HOST_DEVICE inline double absolute(double value) {
     return value < 0.0 ? -value : value;
 }
 
-FLS_LINING_HOST_DEVICE inline Section inkSection(const Edge *edges, const Job &job, const Sample &sample) {
+FLS_LINING_HOST_DEVICE inline SectionRay sectionRay(const Job &job, const Sample &sample) {
     const Point origin{job.xx * sample.center.x + job.xy * sample.center.y + job.dx,
                        job.yx * sample.center.x + job.yy * sample.center.y + job.dy};
-    const Point ray{job.xx * sample.across.x + job.xy * sample.across.y,
-                    job.yx * sample.across.x + job.yy * sample.across.y};
-    const double lengthSquared = ray.x * ray.x + ray.y * ray.y;
+    const Point direction{job.xx * sample.across.x + job.xy * sample.across.y,
+                          job.yx * sample.across.x + job.yy * sample.across.y};
+
+    return {origin, direction, direction.x * direction.x + direction.y * direction.y};
+}
+
+FLS_LINING_HOST_DEVICE inline bool sectionCrossing(const SectionRay &ray, const Edge &edge, Crossing *crossing) {
+    const Point start{edge.start.x - ray.origin.x, edge.start.y - ray.origin.y};
+    const Point end{edge.end.x - ray.origin.x, edge.end.y - ray.origin.y};
+    const double first = ray.direction.x * start.y - ray.direction.y * start.x;
+    const double last = ray.direction.x * end.y - ray.direction.y * end.x;
+    if ((first > 0.0) == (last > 0.0)) {
+        return false;
+    }
+    const double fraction = first / (first - last);
+    const Point intersection{start.x + (end.x - start.x) * fraction,
+                             start.y + (end.y - start.y) * fraction};
+    *crossing = {(intersection.x * ray.direction.x + intersection.y * ray.direction.y) / ray.lengthSquared,
+                 first > 0.0 ? 1 : -1};
+
+    return true;
+}
+
+FLS_LINING_HOST_DEVICE inline Section inkSection(const Edge *edges, const Job &job, const Sample &sample) {
+    const auto ray = sectionRay(job, sample);
     double left = -DBL_MAX;
     double right = DBL_MAX;
     int winding = 0;
     for (int index = job.firstEdge; index < job.endEdge; ++index) {
-        const auto &edge = edges[index];
-        const Point start{edge.start.x - origin.x, edge.start.y - origin.y};
-        const Point end{edge.end.x - origin.x, edge.end.y - origin.y};
-        const double first = ray.x * start.y - ray.y * start.x;
-        const double last = ray.x * end.y - ray.y * end.x;
-        if ((first > 0.0) == (last > 0.0)) {
+        Crossing crossing;
+        if (!sectionCrossing(ray, edges[index], &crossing)) {
             continue;
         }
-        const double fraction = first / (first - last);
-        const Point intersection{start.x + (end.x - start.x) * fraction,
-                                 start.y + (end.y - start.y) * fraction};
-        const double crossing = (intersection.x * ray.x + intersection.y * ray.y) / lengthSquared;
-        if (crossing < 0.0) {
-            left = crossing > left ? crossing : left;
+        if (crossing.offset < 0.0) {
+            left = crossing.offset > left ? crossing.offset : left;
         } else {
-            right = crossing < right ? crossing : right;
-            winding += first > 0.0 ? 1 : -1;
+            right = crossing.offset < right ? crossing.offset : right;
+            winding += crossing.winding;
         }
     }
 
@@ -93,17 +120,19 @@ FLS_LINING_HOST_DEVICE inline Section inkSection(const Edge *edges, const Job &j
 FLS_LINING_HOST_DEVICE inline Score scoreSample(const Edge *edges, const Job &job, const Sample &sample) {
     const auto section = inkSection(edges, job, sample);
     if (!section.covered) {
-        return {0.0, 0.0, 1};
+        return {0.0, 0.0, sample.width * sample.areaWeight, 1};
     }
+    const double radius = sample.width * 0.5;
+    const double edgeError = absolute(section.left + radius) + absolute(section.right - radius);
 
     return {absolute((section.left + section.right) * 0.5),
-            absolute(section.right - section.left - sample.width), 0};
+            absolute(section.right - section.left - sample.width), edgeError * sample.areaWeight, 0};
 }
 
 FLS_LINING_HOST_DEVICE inline Score combine(const Score &first, const Score &second) {
     return {first.deviation > second.deviation ? first.deviation : second.deviation,
             first.widthError > second.widthError ? first.widthError : second.widthError,
-            first.gaps + second.gaps};
+            first.ribbonError + second.ribbonError, first.gaps + second.gaps};
 }
 
 #undef FLS_LINING_HOST_DEVICE

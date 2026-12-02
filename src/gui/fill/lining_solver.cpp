@@ -1,16 +1,16 @@
 #include "lining_fill.h"
 #include "thin_fit.h"
 #include "compact_fit_catalog_internal.h"
-#include "compact_fit_quality.h"
 #include "fill_geometry.h"
 #include "lining_score.h"
 
+#include <QVarLengthArray>
 #include <clipper2/clipper.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -27,15 +27,15 @@ using lining::Score;
 
 constexpr double kCurveTolerance = 0.25;
 constexpr double kWidthTolerance = 0.5;
+constexpr double kMaximumGuideReach = 0.5 + kWidthTolerance * 0.5 + kCurveTolerance;
 constexpr int kProfileSections = 33;
 constexpr int kFitSections = 13;
 constexpr int kVerificationSections = 33;
 constexpr int kDensePredecessors = 6;
 constexpr int kChainAlternatives = 12;
 constexpr int kRefinementAlternatives = 6;
+constexpr int kRoundedJoinAlternatives = 2;
 constexpr int kMaximumVerificationSections = 512;
-constexpr int kPolishLevels = 4;
-constexpr double kPolishStepFraction = 0.5;
 
 QPointF unit(const QPointF &point) {
     const double length = std::hypot(point.x(), point.y());
@@ -59,8 +59,9 @@ bool fits(const Score &score) {
     return score.gaps == 0 && score.deviation <= kCurveTolerance && score.widthError <= kWidthTolerance;
 }
 
-auto scoreKey(const Score &score) {
-    return std::tuple(score.gaps, score.widthError > kWidthTolerance, score.deviation, score.widthError);
+auto scoreKey(const Score &score, double placementPenalty) {
+    return std::tuple(score.gaps, !fits(score), score.ribbonError + placementPenalty,
+                      score.ribbonError, score.deviation, score.widthError);
 }
 
 struct GuidePoint {
@@ -69,8 +70,8 @@ struct GuidePoint {
     double width = 0.0;
 };
 
-Sample probe(const GuidePoint &point, double widthRatio = 1.0) {
-    return {numeric(point.center), numeric(normal(point.direction) * point.width), widthRatio};
+Sample probe(const GuidePoint &point, double widthRatio = 1.0, double length = 0.0) {
+    return {numeric(point.center), numeric(normal(point.direction) * point.width), widthRatio, length / point.width};
 }
 
 struct Knot {
@@ -120,6 +121,34 @@ public:
         return unit(knots_[first + 1].center - knots_[first].center);
     }
 
+    double joinReach(int index, int step, const QPointF &axis) const {
+        const auto &origin = knots_[index];
+        const double limit = origin.width * (kCurveTolerance + kMaximumGuideReach);
+        double previousDistance = 0.0;
+        double previousError = 0.0;
+        for (int next = index + step; next >= 0 && next <= last(); next += step) {
+            const auto &knot = knots_[next];
+            const auto offset = knot.center - origin.center;
+            const double distance = component(offset, axis);
+            const double error = cross(axis, offset) / knot.width;
+            if (distance <= previousDistance) {
+                break;
+            }
+            if (std::abs(error) > kCurveTolerance) {
+                const double edge = std::copysign(kCurveTolerance, error);
+                const double fraction = (edge - previousError) / (error - previousError);
+                return std::min(limit, std::lerp(previousDistance, distance, fraction));
+            }
+            if (distance >= limit) {
+                return limit;
+            }
+            previousDistance = distance;
+            previousError = error;
+        }
+
+        return previousDistance;
+    }
+
 private:
     void append(const PenBoundarySegment &curve, double fromWidth, double toWidth) {
         const double accuracy = std::max(catalog::kVerificationClearance,
@@ -141,8 +170,21 @@ private:
     QVector<Knot> knots_;
 };
 
+struct ProfileEnd {
+    double roundedError = 1.0;
+    double supportDepth = 0.0;
+    double shoulderDepth = 0.0;
+};
+
 struct Profile {
     QPolygonF centers;
+    std::array<ProfileEnd, 2> ends;
+    double width = 0.0;
+    double bodyWidth = 0.0;
+};
+
+struct ProfileSection {
+    double center = 0.0;
     double width = 0.0;
 };
 
@@ -152,6 +194,57 @@ struct Shape {
     int firstEdge = 0;
     int endEdge = 0;
 };
+
+ProfileSection profileSection(const Polygons &contours, double distance, double prior) {
+    QVector<double> crossings;
+    double nearest = std::numeric_limits<double>::infinity();
+    ProfileSection result;
+    for (const auto &contour : contours) {
+        for (qsizetype vertex = 0; vertex < contour.size(); ++vertex) {
+            const auto &first = contour[vertex];
+            const auto &last = contour[(vertex + 1) % contour.size()];
+            if ((first.x() > distance) != (last.x() > distance)) {
+                crossings.push_back(std::lerp(first.y(), last.y(), (distance - first.x()) / (last.x() - first.x())));
+            }
+        }
+    }
+    std::sort(crossings.begin(), crossings.end());
+    for (qsizetype edge = 0; edge + 1 < crossings.size(); edge += 2) {
+        const double left = crossings[edge];
+        const double right = crossings[edge + 1];
+        const double miss = std::max({left - prior, prior - right, 0.0});
+        if (right > left && miss < nearest) {
+            nearest = miss;
+            result = {std::midpoint(left, right), right - left};
+        }
+    }
+
+    return result;
+}
+
+ProfileEnd profileEnd(const Polygons &contours, const QPointF &tip, double depth, double width) {
+    constexpr int kEndProfileSections = (kProfileSections + 1) / 2;
+    const double stableWidth = width * (1.0 - kCurveTolerance / kFitSections);
+    double error = 0.0;
+    double flatError = 0.0;
+    double supportDepth = 0.0;
+    double shoulderDepth = 0.0;
+    for (int index = 0; index < kEndProfileSections; ++index) {
+        const double fraction = (index + 0.5) / kEndProfileSections;
+        const double rounded = std::sqrt(fraction * (2.0 - fraction));
+        const auto section = profileSection(contours, tip.x() + depth * fraction, tip.y());
+        error += std::abs(section.width / width - rounded);
+        flatError += 1.0 - rounded;
+        if (section.width < width * (1.0 - kWidthTolerance)) {
+            supportDepth = std::abs(depth) * (index + 1) / kEndProfileSections;
+        }
+        if (section.width < stableWidth) {
+            shoulderDepth = std::abs(depth) * (index + 1) / kEndProfileSections;
+        }
+    }
+
+    return {std::min(1.0, error / flatError), supportDepth, shoulderDepth};
+}
 
 Profile sectionProfile(const Polygons &polygons, const QPointF &along) {
     const auto across = normal(along);
@@ -166,45 +259,23 @@ Profile sectionProfile(const Polygons &polygons, const QPointF &along) {
     const auto world = axes.inverted();
     Profile best;
     Profile run;
+    double widest = 0.0;
+    double runWidest = 0.0;
     for (int index = 0; index < kProfileSections; ++index) {
         const double x = bounds.left() + (index + 0.5) * step;
-        QVector<double> crossings;
-        for (const auto &contour : local) {
-            for (qsizetype vertex = 0; vertex < contour.size(); ++vertex) {
-                const auto &first = contour[vertex];
-                const auto &last = contour[(vertex + 1) % contour.size()];
-                if ((first.x() > x) != (last.x() > x)) {
-                    crossings.push_back(std::lerp(first.y(), last.y(), (x - first.x()) / (last.x() - first.x())));
-                }
-            }
-        }
-        std::sort(crossings.begin(), crossings.end());
-        if (crossings.isEmpty()) {
-            run = {};
-            continue;
-        }
         const double prior = run.centers.isEmpty() ? bounds.center().y() : component(run.centers.back(), across);
-        double nearest = std::numeric_limits<double>::infinity();
-        double center = 0.0;
-        double width = 0.0;
-        for (qsizetype edge = 0; edge + 1 < crossings.size(); edge += 2) {
-            const double left = crossings[edge];
-            const double right = crossings[edge + 1];
-            const double miss = std::max({left - prior, prior - right, 0.0});
-            if (right > left && miss < nearest) {
-                nearest = miss;
-                center = std::midpoint(left, right);
-                width = right - left;
-            }
-        }
-        if (width <= catalog::kVerificationClearance) {
+        const auto section = profileSection(local, x, prior);
+        if (section.width <= catalog::kVerificationClearance) {
             run = {};
+            runWidest = 0.0;
             continue;
         }
-        run.centers.push_back(world.map(QPointF(x, center)));
-        run.width += width;
+        run.centers.push_back(world.map(QPointF(x, section.center)));
+        run.width += section.width;
+        runWidest = std::max(runWidest, section.width);
         if (run.centers.size() > best.centers.size()) {
             best = run;
+            widest = runWidest;
         }
     }
     if (best.centers.size() < 2) {
@@ -213,6 +284,10 @@ Profile sectionProfile(const Polygons &polygons, const QPointF &along) {
     best.width /= best.centers.size();
     best.centers.front() -= along * (step * 0.5);
     best.centers.back() += along * (step * 0.5);
+    const double capDepth = std::min(widest, step * best.centers.size()) * 0.5;
+    best.ends = {profileEnd(local, axes.map(best.centers.front()), capDepth, widest),
+                 profileEnd(local, axes.map(best.centers.back()), -capDepth, widest)};
+    best.bodyWidth = widest;
 
     return best;
 }
@@ -264,14 +339,25 @@ struct Span {
     QPointF end;
     double startCap = 0.0;
     double endCap = 0.0;
+    double roundedEndWeight = 0.0;
+    double shortSpanPenalty = 0.0;
+    double startRunout = 0.0;
+    double endRunout = 0.0;
 };
 
 struct Pose {
-    const Shape *shape = nullptr;
-    int span = 0;
     QTransform transform;
     Score score;
+    std::array<double, 2> joinAdjustments{};
+    const Shape *shape = nullptr;
+    int span = 0;
+    double roundedEndPenalty = 0.0;
+    double shortSpanPenalty = 0.0;
 };
+
+double placementPenalty(const Pose &pose) {
+    return pose.roundedEndPenalty + pose.shortSpanPenalty;
+}
 
 struct Link {
     Pose pose;
@@ -279,27 +365,167 @@ struct Link {
     int previous = -1;
     int count = 0;
     Score quality;
+    int candidate = -1;
+    double totalPlacementPenalty = 0.0;
+    double incomingEdgeStep = 0.0;
+    double totalEdgeStep = 0.0;
 };
 
-auto linkKey(const Link &link) {
-    return std::tuple(link.count, link.quality.deviation, link.quality.widthError);
+double linkCost(const Link &link) {
+    return link.count + link.quality.ribbonError + link.totalPlacementPenalty + link.totalEdgeStep / kCurveTolerance;
 }
 
-QVector<QTransform> seeds(const Profile &profile, const Span &span, const Guide &guide, bool reverse) {
+bool betterLink(const Link &first, const Link &second) {
+    const auto key = [](const Link &link) {
+        return std::tuple(linkCost(link), link.count, link.quality.deviation, link.quality.widthError);
+    };
+
+    return key(first) < key(second);
+}
+
+lining::Section joinedSection(const Edge *edges, const std::array<Job, 2> &jobs, const Sample &sample) {
+    struct ShapeCrossing {
+        lining::Crossing crossing;
+        size_t shape;
+    };
+    constexpr int kInlineCrossings = 16;
+    QVarLengthArray<ShapeCrossing, kInlineCrossings> crossings;
+    std::array<int, 2> winding{};
+    for (size_t shape = 0; shape < jobs.size(); ++shape) {
+        const auto &job = jobs[shape];
+        const auto ray = lining::sectionRay(job, sample);
+        for (int index = job.firstEdge; index < job.endEdge; ++index) {
+            lining::Crossing crossing;
+            if (lining::sectionCrossing(ray, edges[index], &crossing)) {
+                crossings.push_back({crossing, shape});
+            }
+        }
+    }
+    std::sort(crossings.begin(), crossings.end(), [](const ShapeCrossing &first, const ShapeCrossing &second) {
+        return first.crossing.offset > second.crossing.offset;
+    });
+    double right = 0.0;
+    for (auto entry = crossings.cbegin(); entry != crossings.cend();) {
+        const double offset = entry->crossing.offset;
+        const bool wasInside = winding[0] != 0 || winding[1] != 0;
+        do {
+            winding[entry->shape] += entry->crossing.winding;
+            ++entry;
+        } while (entry != crossings.cend() && entry->crossing.offset == offset);
+        const bool inside = winding[0] != 0 || winding[1] != 0;
+        if (inside == wasInside) {
+            continue;
+        }
+        if (offset >= 0.0) {
+            right = offset;
+        } else {
+            return wasInside ? lining::Section{offset, right, true} : lining::Section{};
+        }
+    }
+
+    return {};
+}
+
+struct RoundedJoinEnd {
+    double support = 0.0;
+    double shoulder = 0.0;
+    double overlap = 0.0;
+    double runout = 0.0;
+};
+
+RoundedJoinEnd roundedJoinEnd(const ProfileEnd &end, double overlap, double runout) {
+    if (end.roundedError >= 1.0 || end.shoulderDepth <= catalog::kVerificationClearance) {
+        return {};
+    }
+
+    return {end.supportDepth, end.shoulderDepth, overlap, std::max(overlap, runout)};
+}
+
+double roundedJoinScale(double targetBody, double sourceLength, const std::array<double, 2> &depths,
+                        const std::array<RoundedJoinEnd, 2> &ends) {
+    const auto bound = [&](size_t index) {
+        return depths[index] > 0.0 ? ends[index].runout / depths[index] : std::numeric_limits<double>::infinity();
+    };
+    const size_t tighterEnd = bound(0) < bound(1) ? 0 : 1;
+    double sourceBody = sourceLength - depths[0] - depths[1];
+    if (sourceBody <= catalog::kVerificationClearance) {
+        return 0.0;
+    }
+    for (const size_t index : {tighterEnd, 1 - tighterEnd}) {
+        if (depths[index] * targetBody > ends[index].runout * sourceBody) {
+            targetBody += ends[index].runout;
+            sourceBody += depths[index];
+        }
+    }
+
+    return targetBody / sourceBody;
+}
+
+QVector<std::array<double, 2>> roundedJoinAdjustments(const Profile &profile, const Span &span,
+                                                     const Guide &guide, bool reverse) {
+    QVector<std::array<double, 2>> adjustments;
+    if (span.roundedEndWeight == 0.0) {
+        return adjustments;
+    }
+    const auto along = unit(span.end - span.start);
+    const auto first = span.first > 0 ? roundedJoinEnd(profile.ends[reverse ? 1 : 0],
+        component(span.from.center - span.start, along), span.startRunout) : RoundedJoinEnd{};
+    const auto last = span.last < guide.last() ? roundedJoinEnd(profile.ends[reverse ? 0 : 1],
+        component(span.end - span.to.center, along), span.endRunout) : RoundedJoinEnd{};
+    const std::array ends{first, last};
+    if (first.shoulder == 0.0 && last.shoulder == 0.0) {
+        return adjustments;
+    }
+    const double targetBody = QLineF(span.start, span.end).length() - first.overlap - last.overlap;
+    const double sourceLength = QLineF(profile.centers.front(), profile.centers.back()).length();
+
+    for (const std::array depths : {std::array{first.shoulder, last.shoulder},
+            std::array{first.support, last.shoulder}, std::array{first.shoulder, last.support},
+            std::array{first.support, last.support},
+            std::array{std::midpoint(first.support, first.shoulder), std::midpoint(last.support, last.shoulder)}}) {
+        const double scale = roundedJoinScale(targetBody, sourceLength, depths, ends);
+        const double start = std::min(first.runout, depths[0] * scale) - first.overlap;
+        const double end = std::min(last.runout, depths[1] * scale) - last.overlap;
+        const std::array adjustment{start, end};
+        if (scale > 0.0 && std::abs(start) + std::abs(end) > catalog::kVerificationClearance
+            && !adjustments.contains(adjustment)) {
+            adjustments.push_back(adjustment);
+        }
+    }
+
+    return adjustments;
+}
+
+struct Seed {
+    QTransform transform;
+    std::array<double, 2> joinAdjustments{};
+};
+
+QVector<Seed> seeds(const Profile &profile, const Span &span, const Guide &guide, bool reverse) {
     const QPointF first = reverse ? profile.centers.back() : profile.centers.front();
     const QPointF last = reverse ? profile.centers.front() : profile.centers.back();
     const QPointF sourceAcross = normal(unit(last - first));
-    const QPointF targetAcross = normal(unit(span.end - span.start));
+    const QPointF targetAlong = unit(span.end - span.start);
+    const QPointF targetAcross = normal(targetAlong);
     const double targetWidth = guide.at(std::midpoint(span.bodyStart, span.bodyEnd)).width;
-    QVector<QTransform> transforms;
+    QVector<Seed> transforms;
     if (sourceAcross.isNull()) {
         return transforms;
     }
     if (!targetAcross.isNull()) {
+        const auto adjustments = roundedJoinAdjustments(profile, span, guide, reverse);
         for (const double reflection : {1.0, -1.0}) {
             const QPointF across = targetAcross * (reflection * targetWidth / profile.width);
-            transforms.push_back(catalog::affineFromAnchors({first, last, first + sourceAcross},
-                                                            {span.start, span.end, span.start + across}));
+            transforms.push_back({catalog::affineFromAnchors({first, last, first + sourceAcross},
+                                                             {span.start, span.end, span.start + across})});
+            for (const auto &[startAdjustment, endAdjustment] : adjustments) {
+                const auto start = span.start - targetAlong * startAdjustment;
+                const auto end = span.end + targetAlong * endAdjustment;
+                const auto bodyAcross = targetAcross * (reflection * targetWidth / profile.bodyWidth);
+                transforms.push_back({catalog::affineFromAnchors({first, last, first + sourceAcross},
+                                                                  {start, end, start + bodyAcross}),
+                    {startAdjustment / span.from.width, endAdjustment / span.to.width}});
+            }
         }
     }
     qsizetype pivot = 0;
@@ -315,8 +541,8 @@ QVector<QTransform> seeds(const Profile &profile, const Span &span, const Guide 
         const double order = double(reverse ? profile.centers.size() - 1 - pivot : pivot);
         const double fraction = order / (profile.centers.size() - 1);
         const auto bend = guide.at(std::lerp(span.bodyStart, span.bodyEnd, fraction)).center;
-        transforms.push_back(catalog::affineFromAnchors({first, last, profile.centers[pivot]},
-                                                        {span.start, span.end, bend}));
+        transforms.push_back({catalog::affineFromAnchors({first, last, profile.centers[pivot]},
+                                                         {span.start, span.end, bend})});
     }
 
     return transforms;
@@ -340,91 +566,6 @@ Polygons ribbonPolygons(const QPainterPath &path, double width) {
         polygon.reserve(contour.size());
         for (const auto &point : contour) {
             polygon.push_back({point.x, point.y});
-        }
-    }
-
-    return result;
-}
-
-struct PlacementInk {
-    Polygons polygons;
-    QRectF bounds;
-};
-
-PlacementInk placementInk(const Pose &pose) {
-    const auto &shape = *pose.shape->primitive;
-
-    return {catalog::mapped(shape, pose.transform), pose.transform.mapRect(shape.bounds)};
-}
-
-struct JoinContour {
-    QRectF window;
-    QRectF context;
-    Polygons clip;
-    QVector<compact::BoundaryExclusion> intentionalTurns;
-    compact::ExposedTurnMetrics metrics;
-    double observationRadius = 0.0;
-    double minimumOverlap = 0.0;
-
-    compact::ExposedTurnMetrics measure(const Polygons &ink) const {
-        return compact::BoundaryModel::measureExposedTurns(ink, window, observationRadius, intentionalTurns);
-    }
-};
-
-Polygons nearbyInk(const QVector<PlacementInk> &ink, const JoinContour &join, qsizetype skip = -1) {
-    Polygons nearby;
-    for (qsizetype index = 0; index < ink.size(); ++index) {
-        if (index != skip && ink[index].bounds.intersects(join.context)) {
-            nearby += ink[index].polygons;
-        }
-    }
-
-    return catalog::intersect(catalog::unite(nearby), join.clip);
-}
-
-struct TurnScore {
-    double maximum = 0.0;
-    double energy = 0.0;
-    int count = 0;
-
-    void add(const compact::ExposedTurnMetrics &metrics) {
-        maximum = std::max(maximum, metrics.maximumTurn);
-        energy += metrics.energy;
-        count += metrics.sharpTurns;
-    }
-};
-
-bool improvesTurns(const TurnScore &candidate, const TurnScore &current) {
-    const double difference = candidate.maximum - current.maximum;
-    if (std::abs(difference) > catalog::kVerificationClearance) {
-        return difference < 0.0;
-    }
-
-    return candidate.energy + catalog::kVerificationClearance < current.energy;
-}
-
-QVector<QTransform> polishMoves(const Span &span, const QRectF &bounds, double step) {
-    const auto chord = unit(span.end - span.start);
-    const auto along = chord.isNull() ? span.from.direction : chord;
-    const auto across = normal(along);
-    QVector<QTransform> result;
-    for (const auto &direction : {along, across, unit(along + across), unit(along - across)}) {
-        for (const double sign : {-1.0, 1.0}) {
-            const auto translation = direction * (sign * step);
-            result.push_back(QTransform::fromTranslate(translation.x(), translation.y()));
-        }
-    }
-    for (const auto &pivot : {span.start, span.end}) {
-        const QTransform axes(along.x(), along.y(), across.x(), across.y(), pivot.x(), pivot.y());
-        const auto local = axes.inverted();
-        const double radius = QLineF(pivot, bounds.center()).length() + std::hypot(bounds.width(), bounds.height()) * 0.5;
-        const double length = std::max({radius, span.from.width, span.to.width});
-        for (const double sign : {-1.0, 1.0}) {
-            const double movement = sign * step / length;
-            QTransform rotation;
-            rotation.rotateRadians(movement);
-            result.push_back(local * rotation * axes);
-            result.push_back(local * QTransform::fromScale(1.0 + movement, 1.0) * axes);
         }
     }
 
@@ -478,17 +619,15 @@ public:
             const auto whole = candidates({span(0, guide_.last())});
             if (!whole.isEmpty()) {
                 const auto &best = whole.front();
-                chain.push_back({best, 0, -1, 1, best.score});
-            } else if (options_.shapeBudget > 1) {
-                chain = fitChain();
+                chain.push_back({best, 0, -1, 1, best.score, -1, placementPenalty(best)});
+            }
+            if (options_.shapeBudget > 1 && (chain.isEmpty() || linkCost(chain.back()) > chain.back().count + 1)) {
+                auto alternative = fitChain();
+                if (!alternative.isEmpty() && (chain.isEmpty() || betterLink(alternative.back(), chain.back()))) {
+                    chain = std::move(alternative);
+                }
             }
         }
-        if (stopped()) {
-            result.fill.cancelled = true;
-            return result;
-        }
-        const auto ribbon = chain.isEmpty() ? Polygons{} : ribbonPolygons(buildLiningRibbon(points, width), width);
-        const auto contourPolish = polishContour(&chain, ribbon);
         if (stopped()) {
             result.fill.cancelled = true;
             return result;
@@ -497,6 +636,7 @@ public:
         QJsonArray selectedSpans;
         Polygons ink;
         Score quality;
+        double maximumJoinEdgeStep = 0.0;
         for (qsizetype index = 0; index < chain.size(); ++index) {
             const auto &link = chain[index];
             const auto &shape = *link.pose.shape->primitive;
@@ -509,20 +649,29 @@ public:
                 {QStringLiteral("from"), guide_[link.first].distance}, {QStringLiteral("to"), guide_[end].distance},
                 {QStringLiteral("curveDeviationInWidths"), link.pose.score.deviation},
                 {QStringLiteral("widthErrorInWidths"), link.pose.score.widthError},
-                {QStringLiteral("guideGaps"), link.pose.score.gaps}});
+                {QStringLiteral("ribbonEdgeErrorInWidthSquares"), link.pose.score.ribbonError},
+                {QStringLiteral("incomingJoinEdgeStepInWidths"), link.incomingEdgeStep},
+                {QStringLiteral("roundedEndPenalty"), link.pose.roundedEndPenalty},
+                {QStringLiteral("shortSpanPenalty"), link.pose.shortSpanPenalty},
+                {QStringLiteral("extendedForRoundedJoin"), link.pose.joinAdjustments[0] > 0.0 || link.pose.joinAdjustments[1] > 0.0},
+                {QStringLiteral("startJoinAdjustmentInWidths"), link.pose.joinAdjustments[0]},
+                {QStringLiteral("endJoinAdjustmentInWidths"), link.pose.joinAdjustments[1]}});
             quality = lining::combine(quality, link.pose.score);
+            maximumJoinEdgeStep = std::max(maximumJoinEdgeStep, link.incomingEdgeStep);
         }
         result.diagnostics = {{QStringLiteral("liningWidth"), width},
             {QStringLiteral("testedPoses"), trials_}, {QStringLiteral("cudaBatches"), cudaBatches_},
             {QStringLiteral("candidateShapes"), shapes_.size()}, {QStringLiteral("shapeCounts"), shapeCounts},
             {QStringLiteral("maximumCurveDeviationInWidths"), quality.deviation},
             {QStringLiteral("maximumWidthErrorInWidths"), quality.widthError},
-            {QStringLiteral("guideGaps"), quality.gaps},
-            {QStringLiteral("spans"), selectedSpans}, {QStringLiteral("contourPolish"), contourPolish}};
+            {QStringLiteral("ribbonEdgeErrorInWidthSquares"), quality.ribbonError},
+            {QStringLiteral("maximumJoinEdgeStepInWidths"), maximumJoinEdgeStep},
+            {QStringLiteral("spans"), selectedSpans}};
         if (chain.isEmpty()) {
             result.fill.error = QStringLiteral("Lining could not follow the path with connected shapes within the fitting limits");
             return result;
         }
+        const auto ribbon = ribbonPolygons(buildLiningRibbon(points, width), width);
         const auto coverage = catalog::unite(ink);
         const auto missing = catalog::subtract(ribbon, coverage);
         result.fill.targetArea = catalog::area(ribbon);
@@ -550,16 +699,58 @@ private:
         result.endCap = std::max(lastDepth, 0.0);
         const double firstOverlap = first > 0 ? result.from.width * kCurveTolerance : result.startCap;
         const double lastOverlap = last < guide_.last() ? result.to.width * kCurveTolerance : result.endCap;
-        result.start = guide_.at(result.bodyStart).center - result.from.direction * firstOverlap;
-        result.end = guide_.at(result.bodyEnd).center + result.to.direction * lastOverlap;
+        auto bodyStart = guide_.at(result.bodyStart);
+        auto bodyEnd = guide_.at(result.bodyEnd);
+        if (firstDepth >= 0.0) {
+            bodyStart.direction = result.from.direction;
+        }
+        if (lastDepth >= 0.0) {
+            bodyEnd.direction = result.to.direction;
+        }
+        const double length = result.bodyEnd - result.bodyStart;
+        const double bodyWidth = std::midpoint(bodyStart.width, bodyEnd.width);
+        result.start = bodyStart.center - result.from.direction * firstOverlap;
+        result.end = bodyEnd.center + result.to.direction * lastOverlap;
+        result.shortSpanPenalty = 1.0 - std::clamp(length / bodyWidth, 0.0, 1.0);
+        if (length > bodyWidth && straightSpan(result, bodyStart, bodyEnd)) {
+            const auto axis = unit(result.end - result.start);
+            result.roundedEndWeight = 1.0 - bodyWidth / length;
+            result.startRunout = guide_.joinReach(first, -1, -axis);
+            result.endRunout = guide_.joinReach(last, 1, axis);
+        }
 
         return result;
     }
 
+    bool straightSpan(const Span &span, const GuidePoint &start, const GuidePoint &end) const {
+        const auto axis = unit(end.center - start.center);
+        const double minimumAlignment = 1.0 - kCurveTolerance * kCurveTolerance;
+        if (component(start.direction, axis) < minimumAlignment || component(end.direction, axis) < minimumAlignment) {
+            return false;
+        }
+        for (int index = span.first + 1; index < span.last; ++index) {
+            const auto &knot = guide_[index];
+            if (knot.distance > span.bodyStart && knot.distance < span.bodyEnd
+                && (std::abs(cross(knot.center - start.center, axis)) > knot.width * kCurveTolerance
+                    || component(guide_.direction(index, true), axis) < minimumAlignment)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    double roundedEndPenalty(const Profile &profile, const Span &span, bool reverse) const {
+        const double start = span.first > 0 || startCap_ > 0.0 ? profile.ends[reverse ? 1 : 0].roundedError : 0.0;
+        const double end = span.last < guide_.last() || endCap_ > 0.0 ? profile.ends[reverse ? 0 : 1].roundedError : 0.0;
+
+        return span.roundedEndWeight * std::midpoint(start, end);
+    }
+
     void appendSamples(const Span &span, int steps, std::vector<Sample> *samples) const {
-        const auto interval = span.bodyEnd - span.bodyStart;
+        const double stepLength = (span.bodyEnd - span.bodyStart) / steps;
         for (int index = 0; index < steps; ++index) {
-            samples->push_back(probe(guide_.at(span.bodyStart + interval * (index + 0.5) / steps)));
+            samples->push_back(probe(guide_.at(span.bodyStart + stepLength * (index + 0.5)), 1.0, stepLength));
         }
         if (span.first > 0) {
             samples->push_back(probe(span.from));
@@ -571,17 +762,9 @@ private:
             if (depth != 0.0) {
                 auto cap = point;
                 cap.center += cap.direction * (depth * 0.5);
-                samples->push_back(probe(cap, std::sqrt(0.75)));
+                samples->push_back(probe(cap, std::sqrt(0.75), std::abs(depth)));
             }
         }
-    }
-
-    std::vector<Sample> verificationSamples(const Span &span) const {
-        std::vector<Sample> probes;
-        const int steps = std::clamp((span.last - span.first) * 2, kVerificationSections, kMaximumVerificationSections);
-        appendSamples(span, steps, &probes);
-
-        return probes;
     }
 
     Job jobFor(const Pose &pose, int first = 0, int last = 0) const {
@@ -613,8 +796,7 @@ private:
         }
         axis.push_back({end.center, end.width});
         axis.push_back({span.end, end.width});
-        const double maximumReach = 0.5 + kWidthTolerance * 0.5 + kCurveTolerance;
-        const auto nearAxis = [&axis, maximumReach](const QPointF &point) {
+        const auto nearAxis = [&axis](const QPointF &point) {
             for (qsizetype index = 1; index < axis.size(); ++index) {
                 const auto &[first, firstWidth] = axis[index - 1];
                 const auto &[last, lastWidth] = axis[index];
@@ -622,7 +804,7 @@ private:
                 const double square = component(chord, chord);
                 const double fraction = square > 0 ? std::clamp(component(point - first, chord) / square, 0.0, 1.0) : 0.0;
                 const auto deviation = point - (first + chord * fraction);
-                const double reach = std::lerp(firstWidth, lastWidth, fraction) * maximumReach;
+                const double reach = std::lerp(firstWidth, lastWidth, fraction) * kMaximumGuideReach;
                 if (component(deviation, deviation) <= reach * reach) {
                     return true;
                 }
@@ -675,7 +857,7 @@ private:
         }
     }
 
-    QVector<Pose> candidates(const QVector<Span> &spans) {
+    QVector<Pose> candidates(const QVector<Span> &spans, bool keepJoinAlternatives = false) {
         QVector<Pose> poses;
         QVector<QPair<int, int>> ranges;
         std::vector<Sample> samples;
@@ -687,9 +869,11 @@ private:
                 for (const auto &shape : shapes_) {
                     for (const auto &profile : shape.profiles) {
                         for (const bool reverse : {false, true}) {
-                            for (const auto &transform : seeds(profile, segment, guide_, reverse)) {
-                                if (transform.isInvertible()) {
-                                    poses.push_back({&shape, index, catalog::emittedTransform(transform)});
+                            const double rounded = roundedEndPenalty(profile, segment, reverse);
+                            for (const auto &seed : seeds(profile, segment, guide_, reverse)) {
+                                if (seed.transform.isInvertible()) {
+                                    poses.push_back({catalog::emittedTransform(seed.transform), {}, seed.joinAdjustments,
+                                        &shape, index, rounded, segment.shortSpanPenalty});
                                     if (!poses.back().transform.isInvertible()) {
                                         poses.removeLast();
                                     }
@@ -703,7 +887,8 @@ private:
         }
         scoreBatch(&poses, ranges, samples);
         const auto order = [](const Pose &first, const Pose &second) {
-            return std::tuple(first.span, scoreKey(first.score)) < std::tuple(second.span, scoreKey(second.score));
+            return std::tuple(first.span, scoreKey(first.score, placementPenalty(first)))
+                < std::tuple(second.span, scoreKey(second.score, placementPenalty(second)));
         };
         std::stable_sort(poses.begin(), poses.end(), order);
         QVector<Pose> refined;
@@ -727,7 +912,9 @@ private:
                         QTransform::fromScale(1.0, 1.0 + step), QTransform(1.0, 0.0, step, 1.0, 0.0, 0.0)}) {
                     const auto transform = catalog::emittedTransform(pose.transform * local * adjustment * basis);
                     if (transform.isInvertible()) {
-                        refined.push_back({pose.shape, pose.span, transform});
+                        auto variant = pose;
+                        variant.transform = transform;
+                        refined.push_back(std::move(variant));
                     }
                 }
             }
@@ -736,7 +923,8 @@ private:
         poses += refined;
         std::stable_sort(poses.begin(), poses.end(), order);
         QVector<Pose> result;
-        QVector<QSet<int>> verifiedShapes(spans.size());
+        QVector<QHash<int, QVector<qsizetype>>> verifiedShapes(spans.size());
+        QVector<int> verifiedAlternatives(spans.size());
         QVector<std::vector<Sample>> verification(spans.size());
         for (auto pose : poses) {
             if (stopped()) {
@@ -744,16 +932,37 @@ private:
             }
             auto &seen = verifiedShapes[pose.span];
             const int id = pose.shape->primitive->shapeId;
-            if (!fits(pose.score) || seen.size() >= kChainAlternatives || seen.contains(id)) {
+            const auto prior = seen.constFind(id);
+            const bool alternate = prior != seen.cend();
+            if (!fits(pose.score) || (!alternate && seen.size() >= kChainAlternatives)) {
                 continue;
+            }
+            if (alternate) {
+                const bool adjustable = pose.joinAdjustments != std::array<double, 2>{};
+                const int variants = adjustable ? kRoundedJoinAlternatives : 1;
+                if (!keepJoinAlternatives || prior->size() > variants
+                    || verifiedAlternatives[pose.span] >= kRefinementAlternatives
+                    || std::any_of(prior->cbegin(), prior->cend(), [&](qsizetype index) {
+                        const auto &existing = result[index];
+                        return existing.transform == pose.transform
+                            || (adjustable && existing.joinAdjustments == pose.joinAdjustments);
+                    })) {
+                    continue;
+                }
             }
             auto &probes = verification[pose.span];
             if (probes.empty()) {
-                probes = verificationSamples(spans[pose.span]);
+                const auto &segment = spans[pose.span];
+                const int steps = std::clamp((segment.last - segment.first) * 2,
+                    kVerificationSections, kMaximumVerificationSections);
+                appendSamples(segment, steps, &probes);
             }
             pose.score = evaluate(jobFor(pose, 0, static_cast<int>(probes.size())), probes);
             if (fits(pose.score) && containedNearGuide(pose, spans[pose.span])) {
-                seen.insert(id);
+                if (alternate) {
+                    ++verifiedAlternatives[pose.span];
+                }
+                seen[id].push_back(result.size());
                 result.push_back(std::move(pose));
             }
         }
@@ -762,7 +971,21 @@ private:
         return result;
     }
 
-    bool joins(const Link &before, const Pose &after, const Span &span) const {
+    double joinEdgeStep(const std::array<Job, 2> &jobs, const Sample &shared, double distance, double reach) const {
+        const std::array samples{probe(guide_.at(distance - reach)), probe(guide_.at(distance - reach * 0.5)),
+                                 shared, probe(guide_.at(distance + reach * 0.5)), probe(guide_.at(distance + reach))};
+        auto previous = joinedSection(edges_.data(), jobs, samples.front());
+        double step = 0.0;
+        for (size_t index = 1; index < samples.size(); ++index) {
+            const auto current = joinedSection(edges_.data(), jobs, samples[index]);
+            step = std::max({step, std::abs(current.left - previous.left), std::abs(current.right - previous.right)});
+            previous = current;
+        }
+
+        return step;
+    }
+
+    std::optional<double> joinStep(const Link &before, const Pose &after, const Span &span) const {
         const auto &knot = guide_[span.first];
         const auto incoming = guide_.direction(span.first, false);
         const auto outgoing = guide_.direction(span.first, true);
@@ -770,26 +993,32 @@ private:
         const auto next = jobFor(after);
         if (!lining::inkSection(edges_.data(), previous, probe({knot.center, incoming, knot.width})).covered
             || !lining::inkSection(edges_.data(), next, probe({knot.center, outgoing, knot.width})).covered) {
-            return false;
+            return std::nullopt;
         }
         const auto tangent = unit(incoming + outgoing);
         if (knot.hard && (tangent.isNull() || component(incoming, outgoing) < 1.0 - kCurveTolerance * kCurveTolerance)) {
-            return true;
+            return 0.0;
         }
         const auto shared = probe({knot.center, tangent, knot.width});
         const auto left = lining::inkSection(edges_.data(), previous, shared);
         const auto right = lining::inkSection(edges_.data(), next, shared);
         if (!left.covered || !right.covered) {
-            return false;
+            return std::nullopt;
         }
         const auto center = [](const lining::Section &section) { return std::midpoint(section.left, section.right); };
-        const double reach = std::min({knot.width * 0.5, (knot.distance - guide_[before.first].distance) * 0.5,
-                                       (guide_[span.last].distance - knot.distance) * 0.5});
+        const double halfSpan = std::min(knot.distance - guide_[before.first].distance,
+                                         guide_[span.last].distance - knot.distance) * 0.5;
+        const double reach = std::min(knot.width * 0.5, halfSpan);
         const auto earlier = lining::inkSection(edges_.data(), previous, probe(guide_.at(knot.distance - reach)));
         const auto later = lining::inkSection(edges_.data(), next, probe(guide_.at(knot.distance + reach)));
-
-        return earlier.covered && later.covered && std::abs(center(left) - center(right)) <= kCurveTolerance
+        const bool continuous = earlier.covered && later.covered
+            && std::abs(center(left) - center(right)) <= kCurveTolerance
             && std::abs((center(left) - center(earlier)) - (center(later) - center(right))) <= kCurveTolerance;
+        if (!continuous) {
+            return std::nullopt;
+        }
+
+        return joinEdgeStep({previous, next}, shared, knot.distance, std::min(knot.width, halfSpan));
     }
 
     QVector<Link> fitChain() {
@@ -813,29 +1042,36 @@ private:
             std::sort(starts.begin(), starts.end());
             QVector<Span> spans;
             for (const int first : starts) {
-                if (first == 0 || (!states[first].isEmpty() && states[first].front().count < options_.shapeBudget)) {
+                if (first == 0 || std::any_of(states[first].cbegin(), states[first].cend(), [&](const Link &link) {
+                        return link.count < options_.shapeBudget;
+                    })) {
                     spans.push_back(span(first, end));
                 }
             }
             QVector<Link> next;
-            for (const auto &pose : candidates(spans)) {
+            const auto poses = candidates(spans, true);
+            for (int candidate = 0; candidate < poses.size() && !stopped(); ++candidate) {
+                const auto &pose = poses[candidate];
                 const auto &segment = spans[pose.span];
                 if (segment.first == 0) {
-                    next.push_back({pose, 0, -1, 1, pose.score});
+                    next.push_back({pose, 0, -1, 1, pose.score, candidate, placementPenalty(pose)});
                     continue;
                 }
                 const auto &previous = states[segment.first];
                 for (int index = 0; index < previous.size(); ++index) {
                     const auto &link = previous[index];
-                    if (link.count < options_.shapeBudget && joins(link, pose, segment)) {
-                        next.push_back({pose, segment.first, index, link.count + 1, lining::combine(link.quality, pose.score)});
+                    if (link.count >= options_.shapeBudget) {
+                        continue;
+                    }
+                    if (const auto step = joinStep(link, pose, segment)) {
+                        next.push_back({pose, segment.first, index, link.count + 1,
+                            lining::combine(link.quality, pose.score), candidate,
+                            link.totalPlacementPenalty + placementPenalty(pose), *step, link.totalEdgeStep + *step});
                     }
                 }
             }
-            std::stable_sort(next.begin(), next.end(), [](const Link &first, const Link &second) {
-                return linkKey(first) < linkKey(second);
-            });
-            QSet<QPair<int, int>> retained;
+            std::stable_sort(next.begin(), next.end(), betterLink);
+            QSet<int> retained;
             QSet<int> shapes;
             for (const bool distinct : {true, false}) {
                 for (const auto &link : next) {
@@ -843,18 +1079,23 @@ private:
                         break;
                     }
                     const int id = link.pose.shape->primitive->shapeId;
-                    const auto key = qMakePair(link.first, id);
-                    if (retained.contains(key) || (distinct && shapes.contains(id))) {
+                    if (retained.contains(link.candidate) || (distinct && shapes.contains(id))) {
                         continue;
                     }
                     states[end].push_back(link);
-                    retained.insert(key);
+                    retained.insert(link.candidate);
                     shapes.insert(id);
                 }
             }
-            std::stable_sort(states[end].begin(), states[end].end(), [](const Link &first, const Link &second) {
-                return linkKey(first) < linkKey(second);
-            });
+            const auto lowestCount = [](const Link &first, const Link &second) { return first.count < second.count; };
+            const auto fewest = std::min_element(next.cbegin(), next.cend(), lowestCount);
+            auto &state = states[end];
+            if (fewest != next.cend() && std::none_of(state.cbegin(), state.cend(), [&](const Link &link) {
+                    return link.count == fewest->count;
+                })) {
+                state.push_back(*fewest);
+            }
+            std::stable_sort(state.begin(), state.end(), betterLink);
             if (options_.workProgress) {
                 options_.workProgress(states[end].isEmpty() ? 0 : states[end].front().count, end, guide_.last());
             }
@@ -869,182 +1110,6 @@ private:
         std::reverse(result.begin(), result.end());
 
         return result;
-    }
-
-    QJsonObject polishContour(QVector<Link> *chain, const Polygons &ribbon) const {
-        if (chain->size() < 2) {
-            return {};
-        }
-        if (options_.phaseProgress) {
-            options_.phaseProgress(QStringLiteral("contourPolish"));
-        }
-        QVector<Span> spans;
-        QVector<PlacementInk> ink;
-        std::vector<JoinContour> contours;
-        for (qsizetype index = 0; index < chain->size() && !stopped(); ++index) {
-            const auto &link = (*chain)[index];
-            const int end = index + 1 < chain->size() ? (*chain)[index + 1].first : guide_.last();
-            spans.push_back(span(link.first, end));
-            ink.push_back(placementInk(link.pose));
-        }
-        QVector<int> authoredCorners{0, guide_.last()};
-        for (int index = 1; index < guide_.last(); ++index) {
-            if (guide_[index].hard
-                && component(guide_.direction(index, false), guide_.direction(index, true))
-                    < std::cos(compact::kMaximumBoundaryTurn)) {
-                authoredCorners.push_back(index);
-            }
-        }
-        TurnScore initial;
-        for (qsizetype index = 1; index < chain->size() && !stopped(); ++index) {
-            const auto &knot = guide_[(*chain)[index].first];
-            const auto padding = QPointF(knot.width, knot.width);
-            const auto overlap = catalog::intersect(ink[index - 1].polygons, ink[index].polygons);
-            const auto joint = catalog::painterPath(overlap).boundingRect();
-            const QRectF anchor(knot.center - padding, knot.center + padding);
-            const auto window = (joint.isEmpty() ? anchor : anchor.united(joint))
-                .adjusted(-knot.width, -knot.width, knot.width, knot.width);
-            const QRectF context(window.topLeft() - padding, window.bottomRight() + padding);
-            const Polygons clip{QPolygonF(context)};
-            const double radius = knot.width * kCurveTolerance * 0.5;
-            const double minimumOverlap = std::max(catalog::kVerificationClearance * catalog::kVerificationClearance,
-                std::min(catalog::area(overlap), radius * radius));
-            auto &contour = contours.emplace_back(JoinContour{window, context, clip,
-                intentionalTurns(ribbon, clip, window, authoredCorners, radius), {}, radius, minimumOverlap});
-            contour.metrics = contour.measure(nearbyInk(ink, contour));
-            initial.add(contour.metrics);
-        }
-        int accepted = 0;
-        for (int level = 0; level < kPolishLevels && !stopped(); ++level) {
-            for (qsizetype order = 0; order < chain->size() && !stopped(); ++order) {
-                const qsizetype index = level % 2 == 0 ? order : chain->size() - 1 - order;
-                if (polishPlacement(index, level, spans[index], chain, &ink, &contours)) {
-                    ++accepted;
-                }
-            }
-        }
-        TurnScore final;
-        for (const auto &contour : contours) {
-            final.add(contour.metrics);
-        }
-
-        return {{QStringLiteral("joins"), static_cast<qsizetype>(contours.size())}, {QStringLiteral("acceptedMoves"), accepted},
-                {QStringLiteral("initialSharpTurns"), initial.count}, {QStringLiteral("finalSharpTurns"), final.count},
-                {QStringLiteral("initialSharpestTurnDegrees"), initial.maximum * 180.0 / std::numbers::pi},
-                {QStringLiteral("finalSharpestTurnDegrees"), final.maximum * 180.0 / std::numbers::pi},
-                {QStringLiteral("initialEnergy"), initial.energy}, {QStringLiteral("finalEnergy"), final.energy}};
-    }
-
-    QVector<compact::BoundaryExclusion> intentionalTurns(const Polygons &ribbon, const Polygons &clip,
-                                                           const QRectF &window, const QVector<int> &authored,
-                                                           double observationRadius) const {
-        QVector<int> local;
-        for (const int index : authored) {
-            const auto &knot = guide_[index];
-            if (window.adjusted(-knot.width, -knot.width, knot.width, knot.width).contains(knot.center)) {
-                local.push_back(index);
-            }
-        }
-        if (local.isEmpty()) {
-            return {};
-        }
-        const auto target = catalog::intersect(ribbon, clip);
-        if (target.isEmpty()) {
-            return {};
-        }
-        const compact::BoundaryModel boundary(target, observationRadius);
-        QVector<compact::BoundaryExclusion> result;
-        for (const auto &corner : boundary.protectedCorners()) {
-            if (!window.contains(corner)) {
-                continue;
-            }
-            for (const int index : local) {
-                const auto &knot = guide_[index];
-                if (QLineF(knot.center, corner).length() <= knot.width) {
-                    result.push_back({corner, knot.width * kCurveTolerance});
-                    break;
-                }
-            }
-        }
-
-        return result;
-    }
-
-    bool polishPlacement(qsizetype index, int level, const Span &span, QVector<Link> *chain,
-                         QVector<PlacementInk> *ink, std::vector<JoinContour> *contours) const {
-        struct Observation {
-            JoinContour *contour;
-            Polygons unchanged;
-        };
-        struct Move {
-            Pose pose;
-            PlacementInk ink;
-            QVector<compact::ExposedTurnMetrics> metrics;
-        };
-        const auto &bounds = (*ink)[index].bounds;
-        const double step = std::ldexp(kPolishStepFraction * std::min(span.from.width, span.to.width), -level);
-        const auto influence = bounds.adjusted(-step, -step, step, step);
-        QVector<Observation> observations;
-        TurnScore bestScore;
-        for (auto &contour : *contours) {
-            if (contour.context.intersects(influence)) {
-                observations.push_back({&contour, nearbyInk(*ink, contour, index)});
-                bestScore.add(contour.metrics);
-            }
-        }
-        if (bestScore.count == 0) {
-            return false;
-        }
-        auto &link = (*chain)[index];
-        std::optional<Move> best;
-        for (const auto &adjustment : polishMoves(span, bounds, step)) {
-            if (stopped()) {
-                return false;
-            }
-            auto candidate = link.pose;
-            candidate.transform = catalog::emittedTransform(candidate.transform * adjustment);
-            if (candidate.transform == link.pose.transform || !candidate.transform.isInvertible()) {
-                continue;
-            }
-            auto moved = placementInk(candidate);
-            const auto connected = [&](qsizetype neighbor, qsizetype join) {
-                return moved.bounds.intersects((*ink)[neighbor].bounds)
-                    && catalog::area(catalog::intersect(moved.polygons, (*ink)[neighbor].polygons))
-                        >= (*contours)[join].minimumOverlap;
-            };
-            if ((index > 0 && !connected(index - 1, index - 1))
-                || (index + 1 < chain->size() && !connected(index + 1, index))) {
-                continue;
-            }
-            QVector<compact::ExposedTurnMetrics> metrics;
-            TurnScore score;
-            for (const auto &observation : observations) {
-                const auto &contour = *observation.contour;
-                const auto clipped = catalog::intersect(moved.polygons, contour.clip);
-                const auto measured = contour.measure(catalog::unite(observation.unchanged + clipped));
-                if (measured.components > contour.metrics.components || measured.holes > contour.metrics.holes) {
-                    break;
-                }
-                score.add(measured);
-                metrics.push_back(measured);
-            }
-            if (metrics.size() == observations.size() && improvesTurns(score, bestScore)) {
-                bestScore = score;
-                best = Move{candidate, std::move(moved), std::move(metrics)};
-            }
-        }
-        if (!best) {
-            return false;
-        }
-        const auto probes = verificationSamples(span);
-        link.pose = best->pose;
-        link.pose.score = evaluate(jobFor(link.pose, 0, static_cast<int>(probes.size())), probes);
-        (*ink)[index] = std::move(best->ink);
-        for (qsizetype observed = 0; observed < observations.size(); ++observed) {
-            observations[observed].contour->metrics = best->metrics[observed];
-        }
-
-        return true;
     }
 
     Guide guide_;

@@ -610,45 +610,6 @@ double BoundaryModel::supportedTurn(const Loop &loop, double offset, double radi
     return angle(normalized(point - pointAt(loop, offset - radius)), normalized(pointAt(loop, offset + radius) - point));
 }
 
-ExposedTurnMetrics BoundaryModel::measureExposedTurns(const catalog::Polygons &coverage, const QRectF &window,
-                                                      double radius, const QVector<BoundaryExclusion> &exclusions) {
-    ExposedTurnMetrics result;
-    for (const auto &polygon : coverage) {
-        if (catalog::signedArea(polygon) > 0.0) {
-            ++result.components;
-        } else {
-            ++result.holes;
-        }
-        const auto loop = makeLoop(polygon);
-        const double reach = std::min(radius, loop.perimeter * 0.25);
-        for (qsizetype index = 0; index < polygon.size(); ++index) {
-            const auto &point = polygon[index];
-            if (!window.contains(point) || std::any_of(exclusions.cbegin(), exclusions.cend(), [&](const auto &exclusion) {
-                    return QLineF(exclusion.point, point).length() <= exclusion.radius;
-                })) {
-                continue;
-            }
-            const auto &previous = polygon[(index + polygon.size() - 1) % polygon.size()];
-            const auto &next = polygon[(index + 1) % polygon.size()];
-            const double vertexTurn = std::abs(angle(point - previous, next - point));
-            if (vertexTurn <= kMaximumBoundaryTurn) {
-                continue;
-            }
-            const double turn = std::min(vertexTurn, std::max(
-                std::abs(supportedTurn(loop, loop.lengths[index], reach)),
-                std::abs(supportedTurn(loop, loop.lengths[index], reach * 0.5))));
-            if (turn > kMaximumBoundaryTurn) {
-                const double excess = turn - kMaximumBoundaryTurn;
-                result.maximumTurn = std::max(result.maximumTurn, turn);
-                result.energy += excess * excess;
-                ++result.sharpTurns;
-            }
-        }
-    }
-
-    return result;
-}
-
 QVector<BoundaryModel::Sample> BoundaryModel::loopSamples(const Loop &loop, double step, bool vertices) {
     QVector<Sample> result;
 

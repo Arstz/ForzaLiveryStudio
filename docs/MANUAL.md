@@ -118,4 +118,4 @@ Bucket tool automates the process described in Pen by generating the contour on 
 
 ### Lining (experimental)
 
-Lining lets you draw an open line and fill it with shapes. New lines use black. Right-click to finish drawing, then press `Enter` to fill. `Tool Settings->Width` sets the line thickness. You can adjust the blue handles to change its width and the amber handles to change its ends. Width edits support Undo and Redo. `Use raster guide` is reserved for future use.
+Lining lets you draw an open line and fill it with shapes. New lines use black. Right-click to finish drawing, then press `Enter` to fill. **Width** in Tool Settings sets the line thickness and supports Undo and Redo.

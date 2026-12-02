@@ -1436,7 +1436,7 @@ void toolSettingsControls(Harness &h) {
     require(!h.window.findChild<QComboBox *>("toolSettings.liningFillMode"), "Lining still exposes alternative fill modes");
     number("liningWidth")->setValue(20);
     require(canvas->liningWidth() == 20, "Lining width did not propagate");
-    require(!check("liningUseRasterGuide")->isEnabled(), "The Lining raster guide placeholder is interactive");
+    require(!h.window.findChild<QCheckBox *>("toolSettings.liningUseRasterGuide"), "Lining still exposes raster guidance");
     const auto completeLine = [&]() {
         click(canvas, QPoint(200, 200)); click(canvas, QPoint(400, 200));
         const QPoint point(400, 200);
@@ -1452,29 +1452,15 @@ void toolSettingsControls(Harness &h) {
     require(figures().size() == 2 && newFigure()->data.pathKind == fls::scene::ContourPathKind::Lining, "Lining did not save on line completion");
     const QString id = newFigure()->id;
     const auto data = newFigure()->data;
-    const double scale = 200.0 / QLineF(data.points.front().position, data.points.back().position).length();
-    const double radius = gui::liningPointWidth(data.points.back(), data.strokeWidth) * scale * 0.5;
-    const QPointF start = QPointF(400, 200) + QPointF(radius + 12, 0);
-    const QPointF end = start - QPointF(radius * 2, 0);
-    QMouseEvent press(QEvent::MouseButtonPress, start, canvas->mapToGlobal(start.toPoint()), Qt::LeftButton, Qt::LeftButton, {});
-    QApplication::sendEvent(canvas, &press);
-    QMouseEvent moveCap(QEvent::MouseMove, end, canvas->mapToGlobal(end.toPoint()), Qt::NoButton, Qt::LeftButton, {});
-    QApplication::sendEvent(canvas, &moveCap);
-    QMouseEvent release(QEvent::MouseButtonRelease, end, canvas->mapToGlobal(end.toPoint()), Qt::LeftButton, Qt::NoButton, {});
-    QApplication::sendEvent(canvas, &release);
-    auto *figure = static_cast<const fls::scene::ContourFigure *>(h.state->sceneNode(id));
-    require(figure->data.points.back().endCap < -0.9 && figure->data.points.back().position == data.points.back().position,
-            "Lining cap handle did not change the cap independently of its endpoint");
+    number("liningWidth")->setValue(24);
+    require(static_cast<const fls::scene::ContourFigure *>(h.state->sceneNode(id))->data.strokeWidth == 24,
+            "Lining width did not update the saved path");
     h.trigger("undo");
-    require(static_cast<const fls::scene::ContourFigure *>(h.state->sceneNode(id))->data == data, "Lining cap undo failed");
+    require(static_cast<const fls::scene::ContourFigure *>(h.state->sceneNode(id))->data == data, "Lining width undo failed");
     h.trigger("redo");
     auto restored = fls::decodeProjectDocument(fls::encodeProjectDocument(*h.state->project()));
-    require(static_cast<const fls::scene::ContourFigure *>(nodeIn(*restored.root, id))->data.points.back().endCap < -0.9,
-            "Lining cap was not saved in the project");
-    QMouseEvent doubleClick(QEvent::MouseButtonDblClick, end, canvas->mapToGlobal(end.toPoint()), Qt::LeftButton, Qt::LeftButton, {});
-    QApplication::sendEvent(canvas, &doubleClick);
-    require(static_cast<const fls::scene::ContourFigure *>(h.state->sceneNode(id))->data.points.back().endCap == 0,
-            "double-click did not reset the Lining cap to flat");
+    require(static_cast<const fls::scene::ContourFigure *>(nodeIn(*restored.root, id))->data.strokeWidth == 24,
+            "Lining width was not saved in the project");
     QImage image(256, 256, QImage::Format_ARGB32);
     image.fill(Qt::white);
     {

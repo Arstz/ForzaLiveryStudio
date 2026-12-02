@@ -49,6 +49,7 @@ __global__ void scorePoses(const Edge *edges, const Job *jobs, const Sample *sam
                            Score *scores) {
     __shared__ double deviations[kBlockSize];
     __shared__ double widths[kBlockSize];
+    __shared__ double ribbonErrors[kBlockSize];
     __shared__ int gaps[kBlockSize];
     const int thread = threadIdx.x;
     const auto job = jobs[blockIdx.x];
@@ -58,19 +59,22 @@ __global__ void scorePoses(const Edge *edges, const Job *jobs, const Sample *sam
     }
     deviations[thread] = total.deviation;
     widths[thread] = total.widthError;
+    ribbonErrors[thread] = total.ribbonError;
     gaps[thread] = total.gaps;
     for (int stride = kBlockSize / 2; stride > 0; stride /= 2) {
         __syncthreads();
         if (thread < stride) {
-            const auto merged = combine({deviations[thread], widths[thread], gaps[thread]},
-                                        {deviations[thread + stride], widths[thread + stride], gaps[thread + stride]});
+            const auto merged = combine({deviations[thread], widths[thread], ribbonErrors[thread], gaps[thread]},
+                                        {deviations[thread + stride], widths[thread + stride],
+                                         ribbonErrors[thread + stride], gaps[thread + stride]});
             deviations[thread] = merged.deviation;
             widths[thread] = merged.widthError;
+            ribbonErrors[thread] = merged.ribbonError;
             gaps[thread] = merged.gaps;
         }
     }
     if (thread == 0) {
-        scores[blockIdx.x] = {deviations[0], widths[0], gaps[0]};
+        scores[blockIdx.x] = {deviations[0], widths[0], ribbonErrors[0], gaps[0]};
     }
 }
 

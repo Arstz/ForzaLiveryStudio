@@ -44,14 +44,6 @@ struct BoundaryExclusion {
     double radius = 0.0;
 };
 
-struct ExposedTurnMetrics {
-    double maximumTurn = 0.0;
-    double energy = 0.0;
-    int sharpTurns = 0;
-    int components = 0;
-    int holes = 0;
-};
-
 class BoundaryModel;
 
 struct BoundaryOcclusion {
@@ -87,8 +79,6 @@ public:
     BoundaryMetrics measure(const catalog::Polygons &coverage, const catalog::Polygons &observed) const;
     BoundaryMetrics measure(const catalog::Polygons &coverage, const catalog::Polygons &observed,
                               const QRectF &window, QVector<BoundaryDefect> *defects = nullptr) const;
-    static ExposedTurnMetrics measureExposedTurns(const catalog::Polygons &coverage, const QRectF &window,
-                                                  double radius, const QVector<BoundaryExclusion> &exclusions);
     double energy(const BoundaryMetrics &metrics) const;
     QJsonObject diagnostics(const BoundaryMetrics &metrics) const;
     QJsonObject performance() const;

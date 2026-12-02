@@ -248,15 +248,18 @@ through refinement.
 Cross-sections of the emitted shapes must support the guide, keep their
 center within one quarter of the local width, and stay within half the
 local width of the requested thickness. Join checks enforce continuity.
-Among admissible chains, the solver prefers fewer shapes, then better curve
-and width fit. Silhouette area differences are diagnostic only. CUDA batches
-the candidate scoring; the CPU fallback uses the same section tests.
-
-After placement, Lining uses Compact Fit's boundary sampling to measure sharp
-turns on the exposed contour around joins. It tries translations, rotations,
-and length adjustments, prioritizing the sharpest unintended turn and keeping
-adjacent shapes overlapped. The authored path identifies intentional corners
-and supplies the movement scale. Shape IDs and layer count stay fixed.
+The chain score combines shape count, integrated ribbon-edge error, and
+edge steps at smooth joins. Join scoring samples the combined silhouette of
+neighboring placements around their overlap and measures the largest change
+at either edge in local stroke widths. A step equal to the center deviation
+tolerance costs as much in the ranking as an extra shape. Verified placements
+of the same native shape can compete on how they join. Straight spans favor
+profiles whose ends taper like round caps. The search varies each tapered
+end independently using the shape's cross-sections and the guide's available
+continuation. The resulting placements compete on body fit and join quality.
+Spans shorter than their local width incur an added cost. The emitted
+silhouette is also measured for coverage diagnostics. CUDA and CPU use the
+same section scoring for individual placements.
 
 ### Closed thin regions
 

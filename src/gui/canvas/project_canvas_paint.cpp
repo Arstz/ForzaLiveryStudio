@@ -293,15 +293,6 @@ void ProjectCanvas::drawLiningOverlay(QPainter &painter) {
     for (int i = 0; i < lining_.points.size(); ++i) {
         const PenPoint &point = lining_.points[i];
         const QPointF screen = worldToScreen(point.position);
-        for (int side : {-1, 1}) {
-            const auto handle = liningWidthHandlePosition(i, side);
-            const bool widthHovered = lining_.hoverPoint == i && lining_.hoverHandle == side * 2;
-            painter.setPen(QPen(QColor(80, 200, 225, 180), 1.0));
-            painter.drawLine(screen, handle);
-            painter.setPen(QPen(QColor(18, 20, 24), 1.0));
-            painter.setBrush(widthHovered ? QColor(180, 250, 255) : QColor(80, 200, 225));
-            painter.drawRect(QRectF(handle - QPointF(3.5, 3.5), QSizeF(7.0, 7.0)));
-        }
         const bool hovered = lining_.closed && i == lining_.hoverPoint;
         const double radius = 4.5 + (hovered ? 1.5 : 0.0);
         painter.setPen(QPen(hovered ? QColor(120, 220, 135) : QColor(18, 20, 24),
@@ -310,17 +301,6 @@ void ProjectCanvas::drawLiningOverlay(QPainter &painter) {
                              ? QColor(232, 72, 72)
                              : QColor(238, 240, 244));
         painter.drawEllipse(screen, radius, radius);
-    }
-    if (lining_.closed && lining_.points.size() >= 2) {
-        for (int index : {0, static_cast<int>(lining_.points.size()) - 1}) {
-            const QPointF handle = liningCapHandlePosition(index);
-            painter.setPen(QPen(QColor(230, 175, 70), 1.0));
-            painter.drawLine(worldToScreen(lining_.points[index].position), handle);
-            painter.setBrush(lining_.hoverPoint == index && lining_.hoverHandle == 3
-                ? QColor(255, 230, 160) : QColor(230, 175, 70));
-            constexpr double kCapHandleRadius = 4.5;
-            painter.drawEllipse(handle, kCapHandleRadius, kCapHandleRadius);
-        }
     }
     if (lining_.closed && lining_.hoverPoint < 0 && lining_.hoverCurve.valid()) {
         painter.setPen(QPen(QColor(18, 20, 24), 2.0));
