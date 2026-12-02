@@ -100,6 +100,7 @@ struct Project {
     QByteArray liverySource;
     LiveryPaintState liveryPaint;
     std::optional<LiveryCarParts> liveryCarParts;
+    std::optional<quint32> motorsport2LiveryGuid;
 };
 
 struct LayerData {

@@ -99,7 +99,8 @@ Project::Project(const Project &other)
     , carId(other.carId)
     , liverySource(other.liverySource)
     , liveryPaint(other.liveryPaint)
-    , liveryCarParts(other.liveryCarParts) {
+    , liveryCarParts(other.liveryCarParts)
+    , motorsport2LiveryGuid(other.motorsport2LiveryGuid) {
     if (root && root->id.isEmpty()) {
         root->id = QStringLiteral("__root__");
     }
@@ -128,6 +129,7 @@ Project &Project::operator=(const Project &other) {
     liverySource = other.liverySource;
     liveryPaint = other.liveryPaint;
     liveryCarParts = other.liveryCarParts;
+    motorsport2LiveryGuid = other.motorsport2LiveryGuid;
     return *this;
 }
 

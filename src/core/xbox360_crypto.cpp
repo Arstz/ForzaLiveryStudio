@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -35,6 +36,9 @@ constexpr int kAesKeySize = 16;
 constexpr int kProfileIdSize = 8;
 constexpr int kSeedSize = 4 + kAesBlockSize;
 constexpr int kMaximumAssetSize = 16 * 1024 * 1024;
+constexpr int kMotorsport2GuidSize = sizeof(quint32);
+constexpr qsizetype kMotorsport2CompressionBlockSize = 96 * 1024;
+constexpr QByteArrayView kMotorsport2EncryptedTag("enlv");
 
 struct Envelope {
     QCryptographicHash::Algorithm algorithm;
@@ -57,6 +61,7 @@ struct ProfileKeyOffsets {
 
 constexpr ProfileKeyOffsets kMotorsportLiveryOffsets = {5, 1};
 constexpr ProfileKeyOffsets kMotorsportGroupOffsets = {2, 7};
+constexpr ProfileKeyOffsets kMotorsport2LiveryOffsets = {5, 4};
 constexpr ProfileKeyOffsets kHorizonLiveryOffsets = {1, 5};
 constexpr ProfileKeyOffsets kHorizonGroupOffsets = {0, 3};
 
@@ -77,7 +82,7 @@ struct BaseKeys {
     ProfileKeyOffsets profileOffsets;
 };
 
-enum class BundledKeyGame : quint8 { Unknown, Horizon1 = 1, Motorsport3 = 3, Motorsport4 = 4 };
+enum class BundledKeyGame : quint8 { Unknown, Horizon1 = 1, Motorsport2 = 2, Motorsport3 = 3, Motorsport4 = 4 };
 enum class BundledKeyKind : quint8 { Livery = 1, Group = 2 };
 
 struct BundledKeyEntry {
@@ -97,20 +102,18 @@ constexpr qsizetype kBundleHeaderSize = kBundleCountOffset + sizeof(quint16);
 constexpr qsizetype kBundleEntrySize = 6;
 static_assert(sizeof(BundledKeyEntry) == kBundleEntrySize);
 
-const Envelope &envelopeForGame(ExportGameVersion game) {
-    switch (game) {
-    case ExportGameVersion::Motorsport3:
-        return kSha1;
-    case ExportGameVersion::Motorsport4:
-    case ExportGameVersion::Horizon1:
-        return kSha256;
-    default:
+const Envelope &envelopeForGame(ExportGameVersion game, Xbox360FileKind kind) {
+    if (!xbox360SupportsEncryption(game, kind)) {
         throw std::runtime_error("unsupported Xbox 360 encryption profile");
     }
+
+    return game == ExportGameVersion::Motorsport2 || game == ExportGameVersion::Motorsport3 ? kSha1 : kSha256;
 }
 
 BundledKeyGame bundledKeyGame(ExportGameVersion game) {
     switch (game) {
+    case ExportGameVersion::Motorsport2:
+        return BundledKeyGame::Motorsport2;
     case ExportGameVersion::Motorsport3:
         return BundledKeyGame::Motorsport3;
     case ExportGameVersion::Motorsport4:
@@ -162,7 +165,8 @@ std::optional<BaseKeys> bundledBaseKeys(ExportGameVersion game, Xbox360FileKind 
     for (qsizetype index = 0; index < entryCount; ++index) {
         BundledKeyEntry entry;
         std::memcpy(&entry, bundle.data() + kBundleHeaderSize + index * kBundleEntrySize, sizeof(entry));
-        const int macSize = entry.game == BundledKeyGame::Motorsport3 ? kSha1.macKeySize : kSha256.macKeySize;
+        const int macSize = entry.game == BundledKeyGame::Motorsport2 || entry.game == BundledKeyGame::Motorsport3
+            ? kSha1.macKeySize : kSha256.macKeySize;
         const int keySize = entry.aesSize + entry.macSize;
         if (entry.aesSize != kAesKeySize || entry.macSize != macSize
             || entry.aesProfileOffset >= kProfileIdSize || entry.macProfileOffset >= kProfileIdSize
@@ -205,6 +209,42 @@ quint32 envelopeLength(const QByteArray &bytes, const Envelope &profile) {
     const quint32 length = seedLength(bytes.mid(profile.digestSize, kSeedSize));
 
     return length >= 4 && length <= cipherSize && cipherSize - length < kAesBlockSize ? length : 0;
+}
+
+QByteArrayView motorsport2EncryptedBlocks(const QByteArray &bytes) {
+    QByteArrayView blocks(bytes);
+    if (blocks.size() > kMaximumAssetSize
+        || detail::inflateXbox360CompressionBlock(blocks, kMotorsport2EncryptedTag.size()) != kMotorsport2EncryptedTag) {
+        return {};
+    }
+
+    return blocks;
+}
+
+QByteArray unwrapMotorsport2Envelope(const QByteArray &bytes) {
+    QByteArray envelope;
+    QByteArrayView blocks = motorsport2EncryptedBlocks(bytes);
+    while (!blocks.isEmpty()) {
+        const QByteArray block = detail::inflateXbox360CompressionBlock(blocks, kMaximumAssetSize - envelope.size());
+        if (block.isEmpty()) {
+            throw std::runtime_error("invalid FM2 encrypted livery compression block");
+        }
+        envelope.append(block);
+    }
+
+    return envelope;
+}
+
+QByteArray wrapMotorsport2Envelope(QByteArrayView envelope) {
+    QByteArray blocks;
+    detail::appendXbox360CompressionBlock(blocks, kMotorsport2EncryptedTag);
+    while (!envelope.isEmpty()) {
+        const auto size = std::min(envelope.size(), kMotorsport2CompressionBlockSize);
+        detail::appendXbox360CompressionBlock(blocks, envelope.first(size));
+        envelope = envelope.sliced(size);
+    }
+
+    return blocks;
 }
 
 const char *magicForKind(Xbox360FileKind kind) {
@@ -284,8 +324,12 @@ KeyPair deriveBaseKeys(ExportGameVersion game, Xbox360FileKind kind, const Envel
                        const Xbox360Credentials &credentials) {
     const bool horizon = game == ExportGameVersion::Horizon1;
     const bool livery = kind == Xbox360FileKind::Livery;
-    const ProfileKeyOffsets offsets = horizon ? (livery ? kHorizonLiveryOffsets : kHorizonGroupOffsets)
-        : (livery ? kMotorsportLiveryOffsets : kMotorsportGroupOffsets);
+    ProfileKeyOffsets offsets = livery ? kMotorsportLiveryOffsets : kMotorsportGroupOffsets;
+    if (game == ExportGameVersion::Motorsport2) {
+        offsets = kMotorsport2LiveryOffsets;
+    } else if (horizon) {
+        offsets = livery ? kHorizonLiveryOffsets : kHorizonGroupOffsets;
+    }
     BaseKeys keys{credentials.keyData, {}, offsets};
     if (credentials.source == Xbox360KeySource::Bundled) {
         const auto bundled = bundledBaseKeys(game, kind);
@@ -350,8 +394,7 @@ KeyPair deriveExecutableKeys(const Xbox360Credentials &credentials, const KeyLoc
 }
 
 QList<KeyPair> candidateKeys(ExportGameVersion game, Xbox360FileKind kind,
-                            const Xbox360Credentials &credentials, bool encrypt) {
-    const Envelope &profile = envelopeForGame(game);
+                            const Xbox360Credentials &credentials, const Envelope &profile, bool encrypt) {
     if (credentials.source == Xbox360KeySource::ProfileKeys) {
         if (credentials.keyData.size() != kAesKeySize + profile.macKeySize) {
             throw std::runtime_error(QStringLiteral("expected a %1-byte Xbox 360 profile key file")
@@ -415,6 +458,9 @@ Xbox360Envelope xbox360Envelope(const QByteArray &bytes) {
     if (detail::isMotorsport2LiveryContainer(bytes) || detail::isMotorsport2Livery(bytes)) {
         return Xbox360Envelope::Motorsport2;
     }
+    if (!motorsport2EncryptedBlocks(bytes).isEmpty()) {
+        return Xbox360Envelope::Motorsport2Encrypted;
+    }
     if (envelopeLength(bytes, kSha256)) {
         return Xbox360Envelope::Sha256;
     }
@@ -426,7 +472,7 @@ Xbox360Envelope xbox360Envelope(const QByteArray &bytes) {
 }
 
 Xbox360KeyRequirements xbox360KeyRequirements(ExportGameVersion game, Xbox360FileKind kind) {
-    return {kProfileIdSize, kAesKeySize, envelopeForGame(game).macKeySize, bundledBaseKeys(game, kind).has_value()};
+    return {kProfileIdSize, kAesKeySize, envelopeForGame(game, kind).macKeySize, bundledBaseKeys(game, kind).has_value()};
 }
 
 QByteArray xbox360ProfileId(const QString &hex) {
@@ -439,22 +485,30 @@ QByteArray xbox360ProfileId(const QString &hex) {
     return profile;
 }
 
+bool xbox360SupportsEncryption(ExportGameVersion game, Xbox360FileKind kind) {
+    return isXbox360ExportGame(game) && kind != Xbox360FileKind::Unknown
+        && (game != ExportGameVersion::Motorsport2 || kind == Xbox360FileKind::Livery);
+}
+
 bool xbox360SupportsExecutableKeys(ExportGameVersion game, Xbox360FileKind kind) {
     return game == ExportGameVersion::Motorsport4
         || (game == ExportGameVersion::Horizon1 && kind == Xbox360FileKind::Livery);
 }
 
 QByteArray decryptXbox360Asset(const QByteArray &bytes, ExportGameVersion game,
-                              Xbox360FileKind kind, const Xbox360Credentials &credentials) {
-    const Envelope &profile = envelopeForGame(game);
-    const char *magic = magicForKind(kind);
-    const quint32 length = envelopeLength(bytes, profile);
-    if (length == 0) {
+                              Xbox360FileKind kind, const Xbox360Credentials &credentials,
+                              std::optional<quint32> *motorsport2LiveryGuid) {
+    const Envelope &profile = envelopeForGame(game, kind);
+    const bool motorsport2 = game == ExportGameVersion::Motorsport2;
+    const QByteArray envelope = motorsport2 ? unwrapMotorsport2Envelope(bytes) : bytes;
+    const quint32 length = envelopeLength(envelope, profile);
+
+    if (length == 0 || (motorsport2 && length <= kMotorsport2GuidSize)) {
         throw std::runtime_error("invalid Xbox 360 encrypted file length");
     }
-    const QByteArray digest = bytes.left(profile.digestSize);
-    const QByteArray authenticated = bytes.mid(profile.digestSize);
-    for (const KeyPair &keys : candidateKeys(game, kind, credentials, false)) {
+    const QByteArray digest = envelope.left(profile.digestSize);
+    const QByteArray authenticated = envelope.mid(profile.digestSize);
+    for (const KeyPair &keys : candidateKeys(game, kind, credentials, profile, false)) {
         const QByteArray computed = QMessageAuthenticationCode::hash(authenticated, keys.mac, profile.algorithm);
         if (!matchesDigest(digest, computed)) {
             continue;
@@ -462,7 +516,19 @@ QByteArray decryptXbox360Asset(const QByteArray &bytes, ExportGameVersion game,
         QByteArray plain = aesCbc(authenticated.mid(kSeedSize), keys.aes,
                                   authenticated.mid(4, kAesBlockSize), false);
         plain.truncate(length);
-        if (plain.startsWith(magic)) {
+        if (motorsport2) {
+            const QByteArray payload = detail::inflateMotorsport2Livery(plain.sliced(kMotorsport2GuidSize));
+            if (motorsport2LiveryGuid != nullptr) {
+                *motorsport2LiveryGuid = beWord(plain, 0);
+            }
+
+            return payload;
+        }
+        if (plain.startsWith(magicForKind(kind))) {
+            if (motorsport2LiveryGuid != nullptr) {
+                motorsport2LiveryGuid->reset();
+            }
+
             return plain;
         }
     }
@@ -471,28 +537,51 @@ QByteArray decryptXbox360Asset(const QByteArray &bytes, ExportGameVersion game,
 }
 
 QByteArray encryptXbox360Asset(const QByteArray &plain, ExportGameVersion game,
-                              Xbox360FileKind kind, const Xbox360Credentials &credentials) {
-    const Envelope &profile = envelopeForGame(game);
-    const KeyPair keys = candidateKeys(game, kind, credentials, true).front();
+                              Xbox360FileKind kind, const Xbox360Credentials &credentials,
+                              std::optional<quint32> motorsport2LiveryGuid) {
+    const Envelope &profile = envelopeForGame(game, kind);
+    const KeyPair keys = candidateKeys(game, kind, credentials, profile, true).front();
     QByteArray iv;
     QByteArray seed;
-    QByteArray padded = plain;
-    if (!plain.startsWith(magicForKind(kind)) || plain.size() > kMaximumAssetSize - 2 * kSeedSize - profile.digestSize) {
+    QByteArray padded;
+    const bool motorsport2 = game == ExportGameVersion::Motorsport2;
+    auto *random = QRandomGenerator::system();
+
+    if (motorsport2) {
+        const quint32 guid = motorsport2LiveryGuid ? *motorsport2LiveryGuid
+            : random->bounded(std::numeric_limits<quint32>::max()) + 1;
+        detail::appendBeU32(padded, guid);
+        padded.append(detail::deflateMotorsport2Livery(plain));
+    } else {
+        if (!plain.startsWith(magicForKind(kind))) {
+            throw std::runtime_error("invalid Xbox 360 vinyl payload for encryption");
+        }
+        padded = plain;
+    }
+    if (padded.size() > kMaximumAssetSize - 2 * kSeedSize - profile.digestSize) {
         throw std::runtime_error("invalid Xbox 360 vinyl payload for encryption");
     }
-    quint32 lengthWord = static_cast<quint32>(plain.size());
+    quint32 lengthWord = static_cast<quint32>(padded.size());
     for (int offset = 0; offset < kAesBlockSize; offset += sizeof(quint32)) {
-        const quint32 value = QRandomGenerator::system()->generate();
+        const quint32 value = random->generate();
         detail::appendBeU32(iv, value);
         lengthWord ^= value;
     }
     detail::appendBeU32(seed, lengthWord);
     seed.append(iv);
-    const char paddingByte = game == ExportGameVersion::Motorsport4 ? '\xbb' : '\0';
-    padded.append(QByteArray((kAesBlockSize - plain.size() % kAesBlockSize) % kAesBlockSize, paddingByte));
+    const int paddingSize = (kAesBlockSize - padded.size() % kAesBlockSize) % kAesBlockSize;
+    if (motorsport2) {
+        for (int index = 0; index < paddingSize; ++index) {
+            padded.append(static_cast<char>(random->generate() & 0xff));
+        }
+    } else {
+        const char paddingByte = game == ExportGameVersion::Motorsport4 ? '\xbb' : '\0';
+        padded.append(QByteArray(paddingSize, paddingByte));
+    }
     seed.append(aesCbc(padded, keys.aes, iv, true));
+    const QByteArray envelope = QMessageAuthenticationCode::hash(seed, keys.mac, profile.algorithm) + seed;
 
-    return QMessageAuthenticationCode::hash(seed, keys.mac, profile.algorithm) + seed;
+    return motorsport2 ? wrapMotorsport2Envelope(envelope) : envelope;
 }
 
 } // namespace fls

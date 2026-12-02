@@ -45,7 +45,7 @@ constexpr quint16 kDecalFlag = 32768;
 constexpr char kMotorsport2LiveryMagic[] = "lvry";
 constexpr quint32 kMotorsport2Version = 7;
 constexpr int kTagSize = 4;
-constexpr int kMotorsport2ContainerHeaderSize = 8;
+constexpr int kCompressionBlockHeaderSize = 2 * sizeof(quint32);
 constexpr int kMotorsport2ShapeSize = 22;
 constexpr int kMotorsport2GroupCountOffset = kTagSize + sizeof(quint32);
 constexpr int kMotorsport2GroupPlacementOffset = kMotorsport2GroupCountOffset + 2 * sizeof(quint32);
@@ -616,14 +616,14 @@ bool isMotorsport2Livery(const QByteArray &bytes) {
 }
 
 bool isMotorsport2LiveryContainer(const QByteArray &bytes) {
-    if (bytes.size() <= kMotorsport2ContainerHeaderSize
-        || qFromBigEndian<quint32>(bytes.constData()) != bytes.size() - kMotorsport2ContainerHeaderSize) {
+    if (bytes.size() <= kCompressionBlockHeaderSize
+        || qFromBigEndian<quint32>(bytes.constData()) != bytes.size() - kCompressionBlockHeaderSize) {
         return false;
     }
     const quint32 payloadSize = qFromBigEndian<quint32>(bytes.constData() + sizeof(quint32));
 
     return payloadSize >= kMotorsport2MinimumLiverySize && payloadSize <= kMotorsport2MaximumLiverySize
-        && bytes.size() <= compressBound(kMotorsport2MaximumLiverySize) + kMotorsport2ContainerHeaderSize;
+        && bytes.size() <= compressBound(kMotorsport2MaximumLiverySize) + kCompressionBlockHeaderSize;
 }
 
 bool isMotorsport2Group(const QByteArray &bytes) {
@@ -647,28 +647,65 @@ QString motorsport2CreatorName(const QByteArray &bytes) {
     return QStringLiteral("%1").arg(creatorId, kProfileIdSize * 2, 16, QLatin1Char('0')).toUpper();
 }
 
-QByteArray inflateMotorsport2Livery(const QByteArray &bytes) {
-    if (!isMotorsport2LiveryContainer(bytes)) {
-        throw std::runtime_error("invalid FM2 livery container length");
+QByteArray inflateXbox360CompressionBlock(QByteArrayView &blocks, int maximumSize) {
+    if (blocks.size() <= kCompressionBlockHeaderSize) {
+        return {};
     }
-    const quint32 payloadSize = qFromBigEndian<quint32>(bytes.constData() + sizeof(quint32));
+    const quint32 compressedSize = qFromBigEndian<quint32>(blocks.data());
+    const quint32 payloadSize = qFromBigEndian<quint32>(blocks.data() + sizeof(quint32));
+    if (compressedSize == 0 || compressedSize > blocks.size() - kCompressionBlockHeaderSize
+        || payloadSize == 0 || payloadSize > maximumSize) {
+        return {};
+    }
     QByteArray payload(payloadSize + 1, Qt::Uninitialized);
     z_stream stream{};
     if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
-        throw std::runtime_error("could not initialize FM2 livery decompression");
+        throw std::runtime_error("could not initialize Xbox 360 decompression");
     }
-    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(bytes.constData() + kMotorsport2ContainerHeaderSize));
-    stream.avail_in = static_cast<uInt>(bytes.size() - kMotorsport2ContainerHeaderSize);
+    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(blocks.data() + kCompressionBlockHeaderSize));
+    stream.avail_in = compressedSize;
     stream.next_out = reinterpret_cast<Bytef *>(payload.data());
     stream.avail_out = static_cast<uInt>(payload.size());
     const int status = inflate(&stream, Z_FINISH);
     inflateEnd(&stream);
     if (status != Z_STREAM_END || stream.avail_in != 0 || stream.total_out != payloadSize) {
-        throw std::runtime_error("invalid FM2 compressed livery payload");
+        return {};
     }
+    blocks = blocks.sliced(kCompressionBlockHeaderSize + compressedSize);
     payload.truncate(payloadSize);
+
+    return payload;
+}
+
+void appendXbox360CompressionBlock(QByteArray &blocks, QByteArrayView payload) {
+    QByteArray compressed(compressBound(static_cast<uLong>(payload.size())), Qt::Uninitialized);
+    z_stream stream{};
+    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS,
+                     MAX_MEM_LEVEL - 1, Z_DEFAULT_STRATEGY) != Z_OK) {
+        throw std::runtime_error("could not initialize Xbox 360 compression");
+    }
+    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(payload.data()));
+    stream.avail_in = static_cast<uInt>(payload.size());
+    stream.next_out = reinterpret_cast<Bytef *>(compressed.data());
+    stream.avail_out = static_cast<uInt>(compressed.size());
+    const int status = deflate(&stream, Z_FINISH);
+    deflateEnd(&stream);
+    if (status != Z_STREAM_END) {
+        throw std::runtime_error("Xbox 360 compression failed");
+    }
+    appendBeU32(blocks, stream.total_out);
+    appendBeU32(blocks, static_cast<quint32>(payload.size()));
+    blocks.append(compressed.constData(), stream.total_out);
+}
+
+QByteArray inflateMotorsport2Livery(const QByteArray &bytes) {
+    if (!isMotorsport2LiveryContainer(bytes)) {
+        throw std::runtime_error("invalid FM2 livery container length");
+    }
+    QByteArrayView blocks(bytes);
+    QByteArray payload = inflateXbox360CompressionBlock(blocks, kMotorsport2MaximumLiverySize);
     if (!isMotorsport2Livery(payload)) {
-        throw std::runtime_error("invalid FM2 livery header");
+        throw std::runtime_error("invalid FM2 compressed livery payload");
     }
 
     return payload;
@@ -679,25 +716,8 @@ QByteArray deflateMotorsport2Livery(const QByteArray &payload) {
         || payload.size() > kMotorsport2MaximumLiverySize) {
         throw std::runtime_error("invalid FM2 livery payload for compression");
     }
-    const quint32 payloadSize = static_cast<quint32>(payload.size());
-    QByteArray bytes(kMotorsport2ContainerHeaderSize + compressBound(payloadSize), Qt::Uninitialized);
-    z_stream stream{};
-    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS,
-                     MAX_MEM_LEVEL - 1, Z_DEFAULT_STRATEGY) != Z_OK) {
-        throw std::runtime_error("could not initialize FM2 livery compression");
-    }
-    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(payload.constData()));
-    stream.avail_in = payloadSize;
-    stream.next_out = reinterpret_cast<Bytef *>(bytes.data() + kMotorsport2ContainerHeaderSize);
-    stream.avail_out = static_cast<uInt>(bytes.size() - kMotorsport2ContainerHeaderSize);
-    const int status = deflate(&stream, Z_FINISH);
-    deflateEnd(&stream);
-    if (status != Z_STREAM_END) {
-        throw std::runtime_error("FM2 livery compression failed");
-    }
-    bytes.truncate(kMotorsport2ContainerHeaderSize + stream.total_out);
-    qToBigEndian<quint32>(stream.total_out, bytes.data());
-    qToBigEndian(payloadSize, bytes.data() + sizeof(quint32));
+    QByteArray bytes;
+    appendXbox360CompressionBlock(bytes, payload);
 
     return bytes;
 }

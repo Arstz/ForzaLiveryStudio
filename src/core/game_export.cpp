@@ -958,7 +958,7 @@ void exportXbox360Asset(const Project &project, const QString &path, ExportGameV
     prepareExportLayers(artwork, game, choices);
     QByteArray plain = detail::encodeXbox360Vinyl(artwork, game, destinationCreatorTag(project, QString()));
     if (credentials != nullptr) {
-        plain = encryptXbox360Asset(plain, game, kind, *credentials);
+        plain = encryptXbox360Asset(plain, game, kind, *credentials, project.motorsport2LiveryGuid);
     } else if (game == ExportGameVersion::Motorsport2 && kind == Xbox360FileKind::Livery) {
         plain = detail::deflateMotorsport2Livery(plain);
     }

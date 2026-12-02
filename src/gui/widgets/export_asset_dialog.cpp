@@ -34,7 +34,7 @@
 
 namespace gui {
 
-bool supportsExportContainer(ExportGameVersion game, ExportContainerFormat format) {
+bool supportsExportContainer(ExportGameVersion game, ExportContainerFormat format, bool livery) {
     const bool xbox360 = fls::isXbox360ExportGame(game);
 
     switch (format) {
@@ -47,7 +47,7 @@ bool supportsExportContainer(ExportGameVersion game, ExportContainerFormat forma
     case ExportContainerFormat::Xbox360PlainFile:
         return xbox360;
     case ExportContainerFormat::Xbox360SignedFile:
-        return xbox360 && game != ExportGameVersion::Motorsport2;
+        return fls::xbox360SupportsEncryption(game, livery ? fls::Xbox360FileKind::Livery : fls::Xbox360FileKind::Group);
     }
 
     return false;
@@ -486,7 +486,7 @@ private:
 
         containerFormat_->clear();
         for (const ExportContainerOption &option : kContainerOptions) {
-            if (supportsExportContainer(game, option.format)) {
+            if (supportsExportContainer(game, option.format, livery_)) {
                 containerFormat_->addItem(QString::fromLatin1(option.label), static_cast<int>(option.format));
             }
         }
@@ -567,7 +567,7 @@ private:
     void updateDestination() {
         const auto game = static_cast<ExportGameVersion>(gameVersion_->currentData().toInt());
         const bool unsupportedFormat = containerFormat_->currentIndex() < 0
-            || !supportsExportContainer(game, selectedFormat());
+            || !supportsExportContainer(game, selectedFormat(), livery_);
 
         wgsTarget_.reset();
         if (unsupportedFormat) {

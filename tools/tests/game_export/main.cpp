@@ -584,8 +584,37 @@ void testXbox360Assets(const QString &root) {
     require(recovered.headerMetadata && recovered.headerMetadata->creatorName == fm2Payload.creatorName,
             "FM2 older project creator recovery");
     require(fm2Project.liveryPaint.defaultCarColorBgra() == livery.liveryPaint.defaultCarColorBgra(),
-            "FM2 body paint");
+             "FM2 body paint");
     compareArtwork(livery, fm2Project, "FM2 livery");
+
+    fls::Xbox360Credentials fm2Keys;
+    fm2Keys.source = fls::Xbox360KeySource::BaseKeys;
+    fm2Keys.profileId = QByteArray::fromHex("0102030405060708");
+    fm2Keys.keyData.fill('q', 32);
+    auto fm2SignedProject = fm2Project;
+    constexpr quint32 fm2Guid = 0xfedcba98;
+    fm2SignedProject.motorsport2LiveryGuid = fm2Guid;
+    fm2SignedProject = fls::decodeProjectDocument(fls::encodeProjectDocument(fm2SignedProject));
+    const QString fm2SignedPath = QDir(root).filePath("FM2-encrypted.liv");
+    fls::exportXbox360Asset(fm2SignedProject, fm2SignedPath, Game::Motorsport2, &fm2Keys);
+    const QByteArray fm2SignedBytes = readFile(fm2SignedPath);
+    require(fls::xbox360Envelope(fm2SignedBytes) == Envelope::Motorsport2Encrypted,
+            "FM2 encrypted livery envelope");
+    std::optional<quint32> decodedGuid;
+    const QByteArray fm2Plain = fls::decryptXbox360Asset(
+        fm2SignedBytes, Game::Motorsport2, Kind::Livery, fm2Keys, &decodedGuid);
+    require(decodedGuid == fm2Guid && fm2Plain == fm2Payload.raw, "FM2 encryption and GUID round trip");
+    fm2Keys.profileId[0] ^= 1;
+    bool wrongProfileRejected = false;
+    try {
+        fls::decryptXbox360Asset(fm2SignedBytes, Game::Motorsport2, Kind::Livery, fm2Keys);
+    } catch (const std::exception &) {
+        wrongProfileRejected = true;
+    }
+    require(wrongProfileRejected, "FM2 encrypted livery rejects an incorrect profile");
+    require(!fls::xbox360SupportsEncryption(Game::Motorsport2, Kind::Group),
+            "FM2 encrypted export requires a livery");
+
     fls::exportGameGroup(group, root, Game::Motorsport2);
     const auto fm2Group = fls::importCGroupNested(QDir(root).filePath("VinylGroup.livgroup"));
     require(fm2Group.headerMetadata && fm2Group.headerMetadata->name == "VinylGroup"
@@ -702,6 +731,11 @@ void testXbox360Samples(const QString &root, const QString &output) {
         const QByteArray bytes = readFile(file.absoluteFilePath());
         const auto kind = fls::xbox360FileKind(file.fileName());
         const auto envelope = fls::xbox360Envelope(bytes);
+        if (envelope == Envelope::Motorsport2Encrypted) {
+            require(kind == Kind::Livery, file.fileName() + " FM2 encryption envelope");
+            ++encrypted;
+            continue;
+        }
         if (file.absoluteDir() == encryptedDirectory) {
             require(envelope == Envelope::Sha1 || envelope == Envelope::Sha256,
                     file.fileName() + " encryption envelope");

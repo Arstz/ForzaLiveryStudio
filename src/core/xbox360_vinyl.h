@@ -2,6 +2,8 @@
 
 #include "vinyl_decoder.h"
 
+#include <QByteArrayView>
+
 namespace fls {
 enum class ExportGameVersion;
 }
@@ -26,6 +28,8 @@ bool isMotorsport2LiveryContainer(const QByteArray &bytes);
 bool isMotorsport2Group(const QByteArray &bytes);
 bool isXbox360LiveryPayload(const QByteArray &bytes);
 QString motorsport2CreatorName(const QByteArray &bytes);
+QByteArray inflateXbox360CompressionBlock(QByteArrayView &blocks, int maximumSize);
+void appendXbox360CompressionBlock(QByteArray &blocks, QByteArrayView payload);
 QByteArray inflateMotorsport2Livery(const QByteArray &bytes);
 QByteArray deflateMotorsport2Livery(const QByteArray &payload);
 Xbox360Livery readXbox360Livery(const QByteArray &bytes);

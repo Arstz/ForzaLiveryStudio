@@ -241,6 +241,9 @@ std::optional<fls::Xbox360Credentials> chooseXbox360Credentials(QWidget *parent,
 }
 
 std::optional<fls::ExportGameVersion> xbox360ImportGame(QWidget *parent, fls::Xbox360Envelope envelope) {
+    if (envelope == fls::Xbox360Envelope::Motorsport2Encrypted) {
+        return fls::ExportGameVersion::Motorsport2;
+    }
     if (envelope == fls::Xbox360Envelope::Sha1) {
         return fls::ExportGameVersion::Motorsport3;
     }
@@ -897,6 +900,7 @@ bool MainWindow::importAny(const QString &path, QString *error) {
         try {
             QByteArray bytes = readImportFile(info.absoluteFilePath());
             QString gameCode;
+            std::optional<quint32> motorsport2LiveryGuid;
             fls::ShapeCatalogue catalogue;
             const bool livery = xbox360Kind == fls::Xbox360FileKind::Livery;
             const bool fm2 = livery ? fls::detail::isMotorsport2Livery(bytes)
@@ -923,7 +927,7 @@ bool MainWindow::importAny(const QString &path, QString *error) {
                 if (!credentials) {
                     return false;
                 }
-                bytes = fls::decryptXbox360Asset(bytes, *game, xbox360Kind, *credentials);
+                bytes = fls::decryptXbox360Asset(bytes, *game, xbox360Kind, *credentials, &motorsport2LiveryGuid);
                 rememberXbox360Credentials(*game, xbox360Kind, *credentials);
                 gameCode = fls::exportGameCode(*game);
                 catalogue = fls::shapeCatalogueForGame(gameCode);
@@ -934,6 +938,7 @@ bool MainWindow::importAny(const QString &path, QString *error) {
                 fls::Project project = livery
                     ? fls::importCLiveryData(bytes, {}, info.completeBaseName(), catalogue, gameCode)
                     : fls::importCGroupNestedData(bytes, {}, info.completeBaseName(), catalogue);
+                project.motorsport2LiveryGuid = motorsport2LiveryGuid;
                 project.sourceFolder = info.absolutePath();
 
                 return project;
@@ -1316,7 +1321,7 @@ void MainWindow::exportDialog() {
     const QString game = fls::exportGameCode(selection->gameVersion);
     const ExportContainerFormat format = selection->containerFormat;
 
-    if (!supportsExportContainer(selection->gameVersion, format)) {
+    if (!supportsExportContainer(selection->gameVersion, format, state_->project_.isLivery)) {
         QMessageBox::critical(this, QStringLiteral("Export failed"),
             QStringLiteral("The selected container format is unavailable for %1.").arg(game));
         return;

@@ -878,6 +878,10 @@ Project projectFromJson(const QJsonObject &object) {
     scan(*project.root);
     if (project.isLivery) {
         project.liveryCarParts = liveryCarPartsFromJson(object.value(QStringLiteral("livery_car_parts")).toObject());
+        const qint64 guid = object.value(QStringLiteral("fm2_livery_guid")).toInteger(-1);
+        if (guid >= 0 && guid <= std::numeric_limits<quint32>::max()) {
+            project.motorsport2LiveryGuid = static_cast<quint32>(guid);
+        }
     }
     if (object.value(QStringLiteral("version")).toInt(0) <= kSectionIsolationProjectVersion) {
         restoreSectionIsolationVisibility(project);
@@ -921,6 +925,9 @@ QJsonObject projectToJson(const Project &project) {
     }
     if (project.isLivery && project.liveryCarParts) {
         object.insert(QStringLiteral("livery_car_parts"), liveryCarPartsToJson(*project.liveryCarParts));
+    }
+    if (project.isLivery && project.motorsport2LiveryGuid) {
+        object.insert(QStringLiteral("fm2_livery_guid"), static_cast<qint64>(*project.motorsport2LiveryGuid));
     }
     if (project.headerMetadata) {
         const bool motorsport2 = detail::isMotorsport2Livery(project.liverySource);

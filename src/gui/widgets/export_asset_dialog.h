@@ -30,7 +30,7 @@ struct ExportAssetSelection {
     ExportContainerFormat containerFormat = ExportContainerFormat::PgsFolder;
 };
 
-bool supportsExportContainer(ExportGameVersion game, ExportContainerFormat format);
+bool supportsExportContainer(ExportGameVersion game, ExportContainerFormat format, bool livery);
 void rememberExportSelection(const ExportAssetSelection &selection);
 
 std::optional<ExportAssetSelection> showExportAssetDialog(
