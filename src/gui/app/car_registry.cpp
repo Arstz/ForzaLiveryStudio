@@ -64,7 +64,7 @@ QString gameTitle(const QString &game) {
 }
 
 QString nameWithoutYear(const QString &name) {
-    static const QRegularExpression yearPrefix(QStringLiteral("^\\d{4}\\s+"));
+    static const QRegularExpression yearPrefix(QStringLiteral("^\\d{3,4}\\s+"));
 
     return QString(name).remove(yearPrefix);
 }
@@ -150,7 +150,8 @@ public:
 
 enum class GameModelStatus { Unsupported, Missing, Available };
 
-void setGameCell(QTreeWidgetItem &item, int column, const QString &game, GameModelStatus status) {
+void setGameCell(QTreeWidgetItem &item, int column, const QString &game,
+                 GameModelStatus status, const QString &name) {
     const QString title = gameTitle(game);
     item.setData(column, kGameRankRole, static_cast<int>(status));
     item.setTextAlignment(column, Qt::AlignCenter);
@@ -166,6 +167,9 @@ void setGameCell(QTreeWidgetItem &item, int column, const QString &game, GameMod
     case GameModelStatus::Unsupported:
         item.setToolTip(column, QStringLiteral("%1 — unsupported").arg(title));
         break;
+    }
+    if (status != GameModelStatus::Unsupported && !name.isEmpty()) {
+        item.setToolTip(column, item.toolTip(column) + QLatin1Char('\n') + name);
     }
 }
 
@@ -229,7 +233,7 @@ bool CarRegistry::loadFromFile(const QString &path, QString *error) {
     QHash<int, QString> parsedModels;
     QHash<int, QString> parsedVersions;
     QHash<int, int> parsedYears;
-    QHash<int, QHash<QString, QString>> parsedGameModels;
+    QHash<int, QHash<QString, GameEntry>> parsedGameEntries;
     QVector<Entry> parsedEntries;
     parsedEntries.reserve(root.size());
     for (auto it = root.begin(); it != root.end(); ++it) {
@@ -250,8 +254,12 @@ bool CarRegistry::loadFromFile(const QString &path, QString *error) {
             parsedYears.insert(id, entry.value(QStringLiteral("year")).toInt());
             const QJsonObject games = entry.value(QStringLiteral("games")).toObject();
             for (auto game = games.begin(); game != games.end(); ++game) {
-                const QString gameModel = game.value().toObject().value(QStringLiteral("model")).toString().trimmed();
-                if (!gameModel.isEmpty()) parsedGameModels[id].insert(game.key().toUpper(), gameModel);
+                const QJsonObject gameEntry = game.value().toObject();
+                parsedGameEntries[id].insert(game.key().trimmed().toUpper(), {
+                    gameEntry.value(QStringLiteral("model")).toString().trimmed(),
+                    gameEntry.value(QStringLiteral("name")).toString().trimmed(),
+                    gameEntry.value(QStringLiteral("year")).toInt()
+                });
             }
             const QString parsedVersion =
                 entry.value(QStringLiteral("version")).toString().trimmed();
@@ -276,7 +284,7 @@ bool CarRegistry::loadFromFile(const QString &path, QString *error) {
 
     names_ = parsed;
     models_ = parsedModels;
-    gameModels_ = parsedGameModels;
+    gameEntries_ = std::move(parsedGameEntries);
     versions_ = parsedVersions;
     years_ = parsedYears;
     sorted_ = std::move(parsedEntries);
@@ -293,12 +301,23 @@ bool CarRegistry::loadFromFile(const QString &path, QString *error) {
     return true;
 }
 
-QString CarRegistry::name(int id) const {
-    return names_.value(id);
+QString CarRegistry::name(int id, const QString &game) const {
+    const auto entry = gameEntries_.value(id).value(game.trimmed().toUpper());
+    if (!entry.name.isEmpty()) return entry.name;
+    const QString base = names_.value(id);
+    const int baseYear = year(id);
+    if (entry.year > 0 && baseYear > 0 && entry.year != baseYear) {
+        const QString prefix = QString::number(baseYear) + QLatin1Char(' ');
+        if (base.startsWith(prefix)) {
+            return QString::number(entry.year) + QLatin1Char(' ') + base.sliced(prefix.size());
+        }
+    }
+
+    return base;
 }
 
 QString CarRegistry::modelCode(int id, const QString &game) const {
-    const QString gameCode = gameModels_.value(id).value(game.toUpper());
+    const QString gameCode = gameEntries_.value(id).value(game.trimmed().toUpper()).model;
     const QString code = models_.value(id);
 
     if (!gameCode.isEmpty()) return gameCode;
@@ -310,8 +329,10 @@ QString CarRegistry::version(int id) const {
     return versions_.value(id);
 }
 
-int CarRegistry::year(int id) const {
-    return years_.value(id);
+int CarRegistry::year(int id, const QString &game) const {
+    const int gameYear = gameEntries_.value(id).value(game.trimmed().toUpper()).year;
+
+    return gameYear > 0 ? gameYear : years_.value(id);
 }
 
 bool CarRegistry::isFh6Supported(int id) const {
@@ -330,10 +351,21 @@ bool CarRegistry::isSupported(int id, const QString &game) const {
     });
 }
 
+bool CarRegistry::isModelSource(int id, const QString &game, const QString &preferredGame) const {
+    if (!isSupported(id, game)) return false;
+    const QString target = preferredGame.trimmed().toUpper();
+    if (target.isEmpty() || target == game || !isSupported(id, target)) return true;
+    const auto variants = gameEntries_.value(id);
+    if (variants.value(target).name.isEmpty() && variants.value(game.toUpper()).name.isEmpty()) return true;
+    if (modelCode(id, target).compare(modelCode(id, game), Qt::CaseInsensitive) == 0) return true;
+
+    return nameWithoutYear(name(id, target)).compare(nameWithoutYear(name(id, game)), Qt::CaseInsensitive) == 0;
+}
+
 CarRegistry::ModelSource CarRegistry::findModel(int id, const QMap<QString, QString> &gameFolders,
                                               const QString &preferredGame) const {
     for (const QString &game : fls::carModelGames(preferredGame)) {
-        const QString path = findModelPathForGame(id, game, gameFolders.value(game));
+        const QString path = findModelPathForGame(id, game, gameFolders.value(game), preferredGame);
         if (!path.isEmpty()) {
             return {path, game};
         }
@@ -347,7 +379,7 @@ QVector<CarRegistry::ModelSource> CarRegistry::findModels(int id, const QMap<QSt
     QVector<ModelSource> sources;
 
     for (const QString &game : fls::carModelGames(preferredGame)) {
-        const QString path = findModelPathForGame(id, game, gameFolders.value(game));
+        const QString path = findModelPathForGame(id, game, gameFolders.value(game), preferredGame);
         if (!path.isEmpty()) {
             sources.push_back({path, game});
         }
@@ -359,16 +391,16 @@ QVector<CarRegistry::ModelSource> CarRegistry::findModels(int id, const QMap<QSt
 CarRegistry::ClosestModel CarRegistry::findClosestModel(
     int id, const QMap<QString, QString> &gameFolders, const QString &preferredGame) const {
     const ModelSource exact = findModel(id, gameFolders, preferredGame);
-    const QString family = modelFamily(models_.value(id));
+    const QString family = modelFamily(modelCode(id, preferredGame));
     const QStringList games = fls::carModelGames(preferredGame);
     ClosestModel closest;
-    const int year = years_.value(id);
+    const int targetYear = year(id, preferredGame);
     int closestDifference = kClosestModelYearDifference + 1;
 
     if (!exact.path.isEmpty()) {
         return {exact, id};
     }
-    if (year <= 0 || family.isEmpty()) {
+    if (targetYear <= 0 || family.isEmpty()) {
         return {};
     }
     for (const QString &game : games) {
@@ -376,8 +408,8 @@ CarRegistry::ClosestModel CarRegistry::findClosestModel(
         if (folder.isEmpty()) continue;
 
         for (const Entry &entry : sorted_) {
-            const int candidateYear = years_.value(entry.id);
-            const int difference = std::abs(year - candidateYear);
+            const int candidateYear = year(entry.id, game);
+            const int difference = std::abs(targetYear - candidateYear);
             if (entry.id == id || candidateYear <= 0 || difference >= closestDifference
                 || modelFamily(modelCode(entry.id, game)) != family) {
                 continue;
@@ -410,16 +442,17 @@ QHash<int, QStringList> CarRegistry::modelAvailability(const QMap<QString, QStri
     return available;
 }
 
-QString CarRegistry::displayName(int id) const {
+QString CarRegistry::displayName(int id, const QString &game) const {
     if (id == 0) {
         return QString();
     }
-    const QString found = names_.value(id);
+    const QString found = name(id, game);
     return found.isEmpty() ? QStringLiteral("Unknown car (#%1)").arg(id) : found;
 }
 
-QString CarRegistry::findModelPathForGame(int id, const QString &game, const QString &gameFolder) const {
-    if (gameFolder.isEmpty() || !isSupported(id, game)) {
+QString CarRegistry::findModelPathForGame(int id, const QString &game, const QString &gameFolder,
+                                        const QString &preferredGame) const {
+    if (gameFolder.isEmpty() || !isModelSource(id, game, preferredGame)) {
         return {};
     }
     const QString code = modelCode(id, game);
@@ -573,7 +606,9 @@ bool chooseCarModel(QWidget *parent, int currentId, int *outId, bool confirmMiss
             const QString &game = games[index];
             const auto status = available.contains(game) ? GameModelStatus::Available
                 : versions.contains(game) ? GameModelStatus::Missing : GameModelStatus::Unsupported;
-            setGameCell(*item, kFirstGameColumn + index, game, status);
+            const QString gameName = registry.name(entry.id, game);
+            setGameCell(*item, kFirstGameColumn + index, game, status,
+                        gameName == entry.name ? QString() : gameName);
         }
         if (entry.id == currentId) {
             currentCar = item;

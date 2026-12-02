@@ -140,10 +140,10 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
         return;
     }
     const CarRegistry &registry = sharedCarRegistry();
-    const QString modelName = registry.displayName(carId);
-    const QString modelCode = registry.modelCode(carId);
     const QString savedPartsGame = project.liveryCarParts ? project.liveryCarParts->game : QString();
     const QString preferredGame = savedPartsGame.isEmpty() ? project.liveryPaint.game : savedPartsGame;
+    const QString modelName = registry.displayName(carId, preferredGame);
+    const QString modelCode = registry.modelCode(carId, preferredGame);
 
     if (modelCode.isEmpty()) {
         return;
@@ -152,7 +152,7 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
     auto sources = registry.findModels(carId, settings.gameFolders, preferredGame);
     if (sources.isEmpty() && offerGameFolderSetup) {
         for (const QString &game : fls::carModelGames(preferredGame)) {
-            if (!registry.isSupported(carId, game)
+            if (!registry.isModelSource(carId, game, preferredGame)
                 || !fls::gameCarsDirs(settings.gameFolders.value(game)).isEmpty()
                 || promptedGameFolders_.contains(game)) continue;
             promptedGameFolders_.insert(game);
@@ -161,7 +161,7 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
                 QStringLiteral("This livery targets \"%1\".\n\nChoose your %2 install folder so the "
                                "matching car and its paint materials can be loaded automatically? "
                                "(You can also set it later under Settings > General.)")
-                    .arg(modelName, game),
+                    .arg(registry.displayName(carId, game), game),
                 QMessageBox::Yes | QMessageBox::No);
             if (choice == QMessageBox::Yes) {
                 const QString picked = QFileDialog::getExistingDirectory(this, QStringLiteral("%1 Game Folder").arg(game));
@@ -342,7 +342,7 @@ void MainWindow::updateStatus() {
                       + QStringLiteral("\nGuide layers: %1").arg(guideCount);
     if (state_->project_.isLivery) {
         const QString car = state_->project_.carId != 0
-            ? sharedCarRegistry().displayName(state_->project_.carId)
+            ? sharedCarRegistry().displayName(state_->project_.carId, state_->project_.liveryPaint.game)
             : QStringLiteral("(unset)");
         text += QStringLiteral("\nCar: %1").arg(car);
     }
@@ -600,7 +600,8 @@ void MainWindow::setTargetCarDialog() {
     updateStatus();
     refreshHeaderMetadataWidget();
     canvasStatusBar_->showMessage(
-        QStringLiteral("Target car set to %1").arg(sharedCarRegistry().displayName(carId)), 5000);
+        QStringLiteral("Target car set to %1")
+            .arg(sharedCarRegistry().displayName(carId, state_->project_.liveryPaint.game)), 5000);
     maybeAutoLoadCarForProject(true, false);
 }
 

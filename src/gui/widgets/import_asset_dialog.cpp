@@ -143,11 +143,13 @@ QString findThumbnail(const QDir &directory) {
 
 LiveryDetails liveryDetails(const QString &path, int headerCarId) {
     LiveryDetails details;
+    QString game;
     int carId = headerCarId;
 
     try {
         const auto livery = fls::readLiveryPayload(path);
         details.creator = livery.creatorName.trimmed();
+        game = livery.paint.game;
         if (livery.carId > 0) carId = livery.carId;
     } catch (const std::exception &) {
     }
@@ -155,8 +157,9 @@ LiveryDetails liveryDetails(const QString &path, int headerCarId) {
         const auto &registry = sharedCarRegistry();
         const auto &cars = registry.entries();
         const auto car = std::ranges::find(cars, carId, &CarRegistry::Entry::id);
-        details.carName = registry.displayName(carId);
-        if (car != cars.end()) {
+        details.carName = registry.displayName(carId, game);
+        if (car != cars.end() && registry.modelCode(carId, game).compare(
+                registry.modelCode(carId), Qt::CaseInsensitive) == 0) {
             details.model = car->modelName;
             details.manufacturer = car->manufacturer;
         }

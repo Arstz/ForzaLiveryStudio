@@ -390,6 +390,50 @@ void checkLegacyShaderMappings() {
             && material->normalIntensity == 1.2f
             && material->baseColor == std::array<float, 3>{0.006f, 0.006f, 0.007f},
             "spare rubber lost its authored color or tread normal mapping");
+
+    fls::ModelMaterial instrument;
+    instrument.shaderBindingLayout = fls::ShaderBindingLayout::EarlyLegacy;
+    instrument.linkedPaths = {QStringLiteral("ch1emissive_difnorm.shaderbin")};
+    instrument.parameters = {
+        flag(0x04F8F9FA, true), flag(0x3289AC84, true),
+        vector(0xC19C70CD, Type::Vector2, {2, 3}), vector(0xCC299F3A, Type::Vector2, {4, 5}),
+        vector(0x63040D89, Type::Color, {0.2f, 0.3f, 0.4f}),
+        vector(0x21EC1E4D, Type::Color, {0.5f, 0.6f, 0.7f}),
+    };
+    material = fls::mergeModelMaterialDefaults(instrument, fls::ModelMaterial{});
+    require(material->legacySurface && material->legacySurface->diffuseMap == 0x6DD98CD9
+            && material->legacySurface->emissionMap == 0x4E0D5E89
+            && material->materialUvChannel == 0 && material->uTiling == 2.0f && material->vTiling == 3.0f
+            && material->emissiveUv && material->emissiveUv->tiling == std::array<float, 2>{4, 5},
+            "legacy instrument maps lost their authored bindings or UV transforms");
+    instance.parameters = {flag(0x04F8F9FA, false), flag(0x3289AC84, false)};
+    material = fls::mergeModelMaterialDefaults(instrument, instance);
+    require(material->legacySurface && material->legacySurface->diffuseMap == 0
+            && material->legacySurface->emissionMap == 0
+            && material->baseColor == std::array<float, 3>{0.2f, 0.3f, 0.4f}
+            && material->emissiveColor == std::array<float, 3>{0.5f, 0.6f, 0.7f},
+            "inactive instrument maps replaced the authored colors");
+
+    fls::ModelMaterial lamp;
+    lamp.shaderBindingLayout = fls::ShaderBindingLayout::EarlyLegacy;
+    lamp.linkedPaths = {QStringLiteral("rad_gls_ch2bumpglass.shaderbin")};
+    lamp.parameters = {number(0x40CCF359, 0.25f), number(0xC20EBA8D, 0.02f), number(0xBB022974, 0.025f),
+                       vector(0x730F2086, Type::Vector2, {10, 10})};
+    material = fls::mergeModelMaterialDefaults(lamp, fls::ModelMaterial{});
+    require(material->legacySurface && material->legacySurface->normalMap == 0x8C658791
+            && material->normalUv && material->normalUv->channel == 1
+            && material->normalUv->tiling == std::array<float, 2>{10, 10} && material->normalIntensity == 0.025f
+            && material->glassOpacity.primary == 0.02f,
+            "early lamp glass lost its UV channel or authored opacity");
+
+    lamp.linkedPaths = {QStringLiteral("gls_ch1glossopacityemissive.shaderbin")};
+    lamp.parameters = {flag(0x6F7AB052, false), flag(0x553D641D, false), flag(0x0BF3318B, true),
+                       vector(0xB879D9F0, Type::Vector2, {2, 4})};
+    material = fls::mergeModelMaterialDefaults(lamp, fls::ModelMaterial{});
+    require(material->legacySurface && material->legacySurface->opacityMap == 0
+            && material->legacySurface->normalMap == 0 && material->legacySurface->emissionMaskMap == 0x35C82561
+            && material->emissiveMaskUv && material->emissiveMaskUv->tiling == std::array<float, 2>{2, 4},
+            "early lamp bulb lost its light map or activated disabled texture bindings");
 }
 
 void checkStandardShaderMappings() {
@@ -443,6 +487,7 @@ void checkStandardShaderMappings() {
             "surface and opacity maps lost their independent transforms");
 
     constexpr quint32 uniqueLivery = 0xF17A77BF;
+    shader.shaderBindingLayout = fls::ShaderBindingLayout::Legacy;
     shader.linkedPaths = {QStringLiteral("car_automotive_paint.shaderbin")};
     shader.parameters = {parameter(uniqueLivery, Type::Bool, {0})};
     instance.parameters.clear();

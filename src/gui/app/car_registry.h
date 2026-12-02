@@ -33,13 +33,14 @@ public:
     bool loadDefault(QString *error = nullptr);
     bool loadFromFile(const QString &path, QString *error = nullptr);
 
-    QString name(int id) const;
+    QString name(int id, const QString &game = {}) const;
     QString modelCode(int id, const QString &game = {}) const;
     QString version(int id) const;
-    int year(int id) const;
+    int year(int id, const QString &game = {}) const;
     bool isFh6Supported(int id) const;
     bool isFh6Unsupported(int id) const;
     bool isSupported(int id, const QString &game) const;
+    bool isModelSource(int id, const QString &game, const QString &preferredGame) const;
     ModelSource findModel(int id, const QMap<QString, QString> &gameFolders,
                           const QString &preferredGame = {}) const;
     QVector<ModelSource> findModels(int id, const QMap<QString, QString> &gameFolders,
@@ -47,16 +48,23 @@ public:
     ClosestModel findClosestModel(int id, const QMap<QString, QString> &gameFolders,
                                   const QString &preferredGame) const;
     QHash<int, QStringList> modelAvailability(const QMap<QString, QString> &gameFolders) const;
-    QString displayName(int id) const;
+    QString displayName(int id, const QString &game = {}) const;
     const QVector<Entry> &entries() const { return sorted_; }
     bool isEmpty() const { return names_.isEmpty(); }
 
 private:
-    QString findModelPathForGame(int id, const QString &game, const QString &gameFolder) const;
+    struct GameEntry {
+        QString model;
+        QString name;
+        int year = 0;
+    };
+
+    QString findModelPathForGame(int id, const QString &game, const QString &gameFolder,
+                                 const QString &preferredGame = {}) const;
 
     QHash<int, QString> names_;
     QHash<int, QString> models_;
-    QHash<int, QHash<QString, QString>> gameModels_;
+    QHash<int, QHash<QString, GameEntry>> gameEntries_;
     QHash<int, QString> versions_;
     QHash<int, int> years_;
     QVector<Entry> sorted_;

@@ -697,7 +697,8 @@ bool MainWindow::loadImportedProject(const std::function<fls::Project()> &load,
             if (source.path.isEmpty()) {
                 const auto closest = registry.findClosestModel(project.carId, settings.gameFolders, game);
                 const QString alternative = closest.source.path.isEmpty() ? QString()
-                    : QStringLiteral("%1 (%2)").arg(registry.displayName(closest.carId), closest.source.game);
+                    : QStringLiteral("%1 (%2)").arg(
+                        registry.displayName(closest.carId, closest.source.game), closest.source.game);
                 const auto choice = chooseMissingCarModel(this, project.carId, game, alternative);
                 if (choice == MissingCarModelChoice::Cancel) {
                     return false;
@@ -1578,7 +1579,7 @@ QString MainWindow::targetCarLabel() const {
     if (!state_->hasProject_ || !state_->project_.isLivery) {
         return {};
     }
-    QString label = sharedCarRegistry().displayName(state_->project_.carId);
+    QString label = sharedCarRegistry().displayName(state_->project_.carId, state_->project_.liveryPaint.game);
     if (!label.isEmpty() && (carPreview_ == nullptr || !carPreview_->hasModel())) {
         label += QStringLiteral(" (No model loaded)");
     }

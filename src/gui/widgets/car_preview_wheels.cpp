@@ -115,7 +115,7 @@ QString tireArchive(const QString &name) {
     return QStringLiteral("tire_street");
 }
 
-QString fh3StockTireArchive(const QString &label) {
+QString stockTireArchive(const QString &label) {
     static const QRegularExpression kStockCompound(
         QStringLiteral(R"(^Stock Tire Compound \(([A-Za-z0-9_]+)\)$)"),
         QRegularExpression::CaseInsensitiveOption);
@@ -288,6 +288,7 @@ fls::CarModel buildRimPreviewGeometry(const WheelPreviewState &state, bool front
             mount.transform.m[13] += tireRadius(sizing) - tireRadius(stock);
             fls::appendCarRim(result, *rim, mount, sizing);
         }
+        result.wheelMounts.push_back(mount);
     }
     for (auto &mesh : result.meshes) {
         mesh.carPartType = front ? kFrontRimSelector : kRearRimSelector;
@@ -366,7 +367,6 @@ std::shared_ptr<WheelPreviewState> prepareWheelPreview(
     const auto cars = readCatalog(QStringLiteral("car_ids.json"));
     const QString version = game.isEmpty() ? QStringLiteral("FH6") : game.toUpper();
     QString carId;
-    const bool fh3 = version == QStringLiteral("FH3");
 
     state->stockSizing = sizing;
     state->independentRimStyles = !game.isEmpty() && version == QStringLiteral("FH6");
@@ -426,8 +426,10 @@ std::shared_ptr<WheelPreviewState> prepareWheelPreview(
         const auto match = kCompound.match(part.key());
         if (!match.hasMatch()) continue;
         const QString name = part.value().toString();
-        const QString authoredArchive = fh3 ? fh3StockTireArchive(name) : QString();
-        QString archive = authoredArchive.isEmpty() ? tireArchive(name) : authoredArchive;
+        const QString authoredArchive = stockTireArchive(name);
+        const bool authoredStock = !authoredArchive.isEmpty()
+            && !wheelArchivePath(state->libraryPaths, authoredArchive, false).isEmpty();
+        QString archive = authoredStock ? authoredArchive : tireArchive(name);
         const bool stock = name.startsWith(QStringLiteral("Stock"), Qt::CaseInsensitive);
         const int id = match.captured(1).toInt();
 
@@ -436,7 +438,6 @@ std::shared_ptr<WheelPreviewState> prepareWheelPreview(
             archive = kFallbackStockTire;
         }
         state->tires.push_back({name, archive, id});
-        const bool authoredStock = archive == authoredArchive;
         if (stock && (authoredStock || !selectedAuthoredStock)) {
             state->tireId = id;
             selectedAuthoredStock = authoredStock;

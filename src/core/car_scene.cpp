@@ -53,9 +53,7 @@ float wheelRadialScale(const AxleSizing &axle) {
     return rimRadiusMetres(axle) / kCanonRimRadial;
 }
 
-// Where the corner belongs in car space. The carbin places wheels in an authoring pose whose X
-// and Y are unreliable — some cars carry round placeholders — while its Z agrees with the stated
-// wheelbase, so only the two bad axes are replaced.
+// Track and ride height describe the assembled stance in car space.
 float wheelCentreOffsetMetres(const AxleSizing &axle) {
     return axle.trackOuterMetres * 0.5f - tireWidthMetres(axle) * 0.5f;
 }
@@ -780,6 +778,100 @@ const SkeletonBone *findBone(const std::vector<SkeletonBone> &bones, const QStri
     return nullptr;
 }
 
+struct CornerPlacement {
+    ModelVec3 authored;
+    ModelVec3 centre;
+    const SkeletonBone *wheelBone = nullptr;
+    bool known = false;
+};
+
+void alignWheelbaseOrigin(const std::vector<CarLocator> &locators,
+                          std::array<CornerPlacement, kCornerCount> &placements) {
+    constexpr float kMinOriginOffset = 0.075f;
+    constexpr float kMaxOffsetSpread = 0.025f;
+    constexpr std::array<QLatin1String, kCornerCount> kWheelLocators = {
+        QLatin1String("carLocator_wheelLF"), QLatin1String("carLocator_wheelRF"),
+        QLatin1String("carLocator_wheelLR"), QLatin1String("carLocator_wheelRR")};
+
+    std::array<float, kCornerCount> depths;
+    std::array<float, kCornerCount> offsets;
+    for (int corner = 0; corner < kCornerCount; ++corner) {
+        if (!placements[corner].known || !std::isfinite(placements[corner].authored.z)) return;
+        const auto locator = std::find_if(locators.cbegin(), locators.cend(), [&](const CarLocator &entry) {
+            return entry.name.compare(kWheelLocators[corner], Qt::CaseInsensitive) == 0;
+        });
+        if (locator == locators.cend() || !std::isfinite(locator->position.z)) return;
+        depths[corner] = locator->position.z;
+        offsets[corner] = depths[corner] - placements[corner].authored.z;
+    }
+
+    // A shared offset signals that the body and wheel assemblies use different origins.
+    const auto [minOffset, maxOffset] = std::minmax_element(offsets.cbegin(), offsets.cend());
+    const bool substantialOffset = *minOffset >= kMinOriginOffset || *maxOffset <= -kMinOriginOffset;
+    if (!substantialOffset || *maxOffset - *minOffset > kMaxOffsetSpread) return;
+
+    for (int corner = 0; corner < kCornerCount; ++corner) {
+        placements[corner].centre.z = depths[corner];
+    }
+}
+
+ModelMat4 resolvePartPlacement(const PartInstance &part, const ModelBundle &bundle,
+                              const std::vector<SkeletonBone> &carSkeleton, const CornerPlacement *corner) {
+    const auto partSkeleton = loadSkeletonBones(bundle);
+    const bool boneOnly = placedByBoneAlone(part);
+    ModelMat4 instance = part.transform;
+
+    if (const auto *bone = findBone(partSkeleton, part.boneName, part.boneId)) {
+        instance = matMul(instance, bone->world);
+    } else if (boneOnly) {
+        if (const auto *bone = findBone(carSkeleton, part.boneName, -1)) instance = bone->world;
+    } else if (corner && corner->wheelBone && isHubMountedPath(part.path)) {
+        if (const auto *bone = findBone(carSkeleton, part.boneName, -1)) {
+            const auto &wheel = corner->wheelBone->world;
+            const auto &authored = corner->authored;
+            ModelMat4 attached = matMul(instance, bone->world);
+            attached.m[12] += authored.x - wheel.m[12];
+            attached.m[13] += authored.y - wheel.m[13];
+            attached.m[14] += authored.z - wheel.m[14];
+            const auto distanceToWheel = [&authored](const ModelMat4 &transform) {
+                const float x = transform.m[12] - authored.x;
+                const float y = transform.m[13] - authored.y;
+                const float z = transform.m[14] - authored.z;
+
+                return x * x + y * y + z * z;
+            };
+            if (distanceToWheel(attached) < distanceToWheel(instance)) instance = attached;
+        }
+    }
+    if (corner) {
+        const auto &centre = corner->centre;
+        if (boneOnly) {
+            instance.m[12] = centre.x;
+            instance.m[13] = centre.y;
+            instance.m[14] = centre.z;
+        } else {
+            instance.m[12] += centre.x - corner->authored.x;
+            instance.m[13] += centre.y - corner->authored.y;
+            instance.m[14] += centre.z - corner->authored.z;
+        }
+    }
+
+    return instance;
+}
+
+bool isParkedRoofMesh(const CarMesh &mesh) {
+    constexpr float kParkedRoofHeight = -5.0f;
+    const auto &transform = mesh.boneTransform;
+    if (transform.m[13] >= kParkedRoofHeight) return false;
+    QString path = mesh.sourceModelPath;
+    path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
+    return path.contains(QStringLiteral("/roof/"), Qt::CaseInsensitive)
+        && std::all_of(mesh.positions.cbegin(), mesh.positions.cend(), [&](const ModelVec3 &point) {
+            return transform.transformPoint(point).y < kParkedRoofHeight;
+        });
+}
+
 } // namespace
 
 CarModel loadCarBin(const QString &path, QString *error, const WheelSizing &wheels) {
@@ -826,12 +918,6 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
     int modelInstanceId = 0;
 
     // Every part of a corner moves with its wheel, so the whole assembly stays together.
-    struct CornerPlacement {
-        ModelVec3 centre;
-        float shiftX = 0.0f;
-        float shiftY = 0.0f;
-        bool known = false;
-    };
     std::array<CornerPlacement, kCornerCount> cornerPlacements;
     for (const PartInstance &part : instances) {
         const int corner = cornerFromBoneName(part.boneName);
@@ -841,13 +927,14 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
         const AxleSizing &axle = isFrontCorner(corner) ? wheels.front : wheels.rear;
         const float side = isLeftCorner(corner) ? -1.0f : 1.0f;
         CornerPlacement &placement = cornerPlacements[corner];
+        placement.authored = {part.transform.m[12], part.transform.m[13], part.transform.m[14]};
         placement.centre = {side * wheelCentreOffsetMetres(axle),
                             wheelCentreHeightMetres(axle),
-                            part.transform.m[14]};
-        placement.shiftX = placement.centre.x - part.transform.m[12];
-        placement.shiftY = placement.centre.y - part.transform.m[13];
+                            placement.authored.z};
+        placement.wheelBone = findBone(carSkeleton, part.boneName, -1);
         placement.known = true;
     }
+    alignWheelbaseOrigin(car.locators, cornerPlacements);
 
     // The rotor's outer face is the wheel's mounting plane, so it is seated on the rim's centre
     // and the rest of the corner hangs off it: the caliper rides along, and the suspension arm
@@ -866,13 +953,12 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
             continue;
         }
         const CornerPlacement &placement = cornerPlacements[corner];
-        ModelMat4 instance = part.transform;
-        instance.m[12] += placement.shiftX;
-        instance.m[13] += placement.shiftY;
         float minX = 0.0f;
         float maxX = 0.0f;
         try {
-            if (modelSpanX(parseModelBundle(rotorFile.readAll()), instance, minX, maxX)) {
+            const auto bundle = parseModelBundle(rotorFile.readAll());
+            const auto instance = resolvePartPlacement(part, bundle, carSkeleton, &placement);
+            if (modelSpanX(bundle, instance, minX, maxX)) {
                 const bool left = isLeftCorner(corner);
                 hubShiftX[corner] = placement.centre.x - (left ? minX : maxX);
                 hubFaceX[corner] = (left ? maxX : minX) + hubShiftX[corner];
@@ -915,26 +1001,8 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
 
         const bool boneOnly = placedByBoneAlone(part);
         const int corner = cornerFromBoneName(part.boneName);
-        ModelMat4 instance = part.transform;
-        const std::vector<SkeletonBone> partSkeleton = loadSkeletonBones(bundle);
-        if (const SkeletonBone *bone = findBone(partSkeleton, part.boneName, part.boneId)) {
-            instance = matMul(part.transform, bone->world);
-        } else if (boneOnly) {
-            if (const SkeletonBone *carBone = findBone(carSkeleton, part.boneName, -1)) {
-                instance = carBone->world;
-            }
-        }
-        if (corner >= 0 && cornerPlacements[corner].known) {
-            const CornerPlacement &placement = cornerPlacements[corner];
-            if (boneOnly) {
-                instance.m[12] = placement.centre.x;
-                instance.m[13] = placement.centre.y;
-                instance.m[14] = placement.centre.z;
-            } else {
-                instance.m[12] += placement.shiftX;
-                instance.m[13] += placement.shiftY;
-            }
-        }
+        const auto *placement = corner >= 0 && cornerPlacements[corner].known ? &cornerPlacements[corner] : nullptr;
+        ModelMat4 instance = resolvePartPlacement(part, bundle, carSkeleton, placement);
         if (corner >= 0 && hubFaceKnown[corner] && isHubMountedPath(part.path)) {
             instance.m[12] += hubShiftX[corner];
         }
@@ -966,6 +1034,7 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
             }
             mesh.sourceModelPath = part.path;
             mesh.boneTransform = matMul(mesh.boneTransform, instance);
+            if (isParkedRoofMesh(mesh)) return false;
             mesh.carPartType = part.partType;
             mesh.modelInstanceId = currentInstanceId;
             mesh.drawGroups = part.drawGroups;
@@ -1074,26 +1143,25 @@ void appendCarRim(CarModel &car, const CarModel &rim, const CarWheelMount &mount
 void appendApproximateTires(
     CarModel &car, const CarModel &leftTemplate, const CarModel &rightTemplate,
     const WheelSizing &wheels) {
+    constexpr float kFlangeRadiusFraction = 0.95f;
+    constexpr float kOutboardFlangePercentile = 0.9f;
     struct MountBounds {
         ModelBounds extents;
         std::vector<ModelVec3> positions;
     };
 
     std::map<int, MountBounds> mounts;
-    int nextInstanceId = 0;
     for (const CarMesh &mesh : car.meshes) {
-        nextInstanceId = std::max(nextInstanceId, mesh.modelInstanceId + 1);
-        const QString material = mesh.materialName.toLower();
-        if (mesh.modelInstanceId < 0
+        if (mesh.modelInstanceId < 0 || mesh.isTire()
             || (!isWheelModelPath(mesh.sourceModelPath)
-                && !mesh.name.startsWith(QStringLiteral("wheel_"), Qt::CaseInsensitive))
-            || (material != QStringLiteral("rim") && material != QStringLiteral("rim2"))) {
+                && !mesh.name.startsWith(QStringLiteral("wheel_"), Qt::CaseInsensitive))) {
             continue;
         }
         MountBounds &bounds = mounts[mesh.modelInstanceId];
         for (const ModelVec3 &position : mesh.positions) {
-            bounds.extents.include(position);
-            bounds.positions.push_back(position);
+            const ModelVec3 point = mesh.boneTransform.transformPoint(position);
+            bounds.extents.include(point);
+            bounds.positions.push_back(point);
         }
     }
 
@@ -1124,23 +1192,25 @@ void appendApproximateTires(
         const ModelVec3 &minimum = bounds.extents.minimum;
         const ModelVec3 &maximum = bounds.extents.maximum;
 
-        (void)sourceInstanceId;
         if (minimum.x > maximum.x) {
             continue;
         }
-        const float side = minimum.x + maximum.x >= 0.0f ? 1.0f : -1.0f;
+        const auto mount = std::find_if(car.wheelMounts.cbegin(), car.wheelMounts.cend(),
+            [sourceInstanceId](const CarWheelMount &wheel) { return wheel.instanceId == sourceInstanceId; });
         const float centerY = (minimum.y + maximum.y) * 0.5f;
         const float centerZ = (minimum.z + maximum.z) * 0.5f;
-        const AxleSizing &axle = centerZ >= 0.0f ? wheels.front : wheels.rear;
+        const bool left = mount == car.wheelMounts.cend() ? minimum.x + maximum.x < 0.0f : mount->left;
+        const bool front = mount == car.wheelMounts.cend() ? centerZ >= 0.0f : mount->front;
+        const AxleSizing &axle = front ? wheels.front : wheels.rear;
+        const float side = left ? -1.0f : 1.0f;
         const float mountRadius = std::max(maximum.y - minimum.y, maximum.z - minimum.z) * 0.5f;
-        const float rimRadius = rimRadiusMetres(axle);
         const float tireWidth = tireWidthMetres(axle);
         const float tireRadius = tireRadiusMetres(axle);
         std::vector<float> lipSamples;
         lipSamples.reserve(bounds.positions.size());
         for (const ModelVec3 &position : bounds.positions) {
             const float radius = std::hypot(position.y - centerY, position.z - centerZ);
-            if (radius >= mountRadius * 0.82f) {
+            if (radius >= mountRadius * kFlangeRadiusFraction) {
                 lipSamples.push_back(side * position.x);
             }
         }
@@ -1148,12 +1218,12 @@ void appendApproximateTires(
         const float rimOuterX = lipSamples.empty()
             ? (side > 0.0f ? maximum.x : minimum.x)
             : side * lipSamples[static_cast<size_t>(
-                  0.9f * static_cast<float>(lipSamples.size() - 1))];
+                  kOutboardFlangePercentile * static_cast<float>(lipSamples.size() - 1))];
         const float centerX = rimOuterX - side * tireWidth * 0.5f;
         const CarModel &source = side < 0.0f ? leftTemplate : rightTemplate;
         const TemplateBounds &sourceBounds = side < 0.0f ? leftBounds : rightBounds;
         const float sourceWidth = sourceBounds.maxX - sourceBounds.minX;
-        if (rimRadius <= 0.0f || sourceWidth <= 0.0f || sourceBounds.radius <= 0.0f) {
+        if (mountRadius <= 0.0f || sourceWidth <= 0.0f || sourceBounds.radius <= 0.0f) {
             continue;
         }
         const float sourceCenterX = (sourceBounds.minX + sourceBounds.maxX) * 0.5f;
@@ -1162,18 +1232,19 @@ void appendApproximateTires(
         // The bead sits just clear of the rim in the shipped models; scaling it by the rim's own
         // factor keeps that gap, where seating it flat on the rim radius makes the two surfaces
         // coincide and fight.
-        const float beadSeatRadius = sourceBounds.beadRadius * rimRadius / kCanonRimRadial;
+        const float fittedBeadRadius = sourceBounds.beadRadius * mountRadius / kCanonRimRadial;
+        const float beadSeatRadius = fittedBeadRadius < tireRadius ? fittedBeadRadius
+            : sourceBounds.beadRadius * wheelRadialScale(axle);
+        if (tireRadius <= beadSeatRadius) continue;
         // The template's own bead-to-tread proportion only matches the axle's at one aspect
         // ratio, so the sidewall is stretched to reach the tyre radius rather than scaled whole.
         const float sidewallScale = sidewallSpan > 0.000001f
             ? (tireRadius - beadSeatRadius) / sidewallSpan
             : tireRadius / sourceBounds.radius;
-        const int instanceId = nextInstanceId++;
-
         for (const CarMesh &sourceMesh : source.meshes) {
             CarMesh mesh = sourceMesh;
             mesh.carPartType = 8;
-            mesh.modelInstanceId = instanceId;
+            mesh.modelInstanceId = sourceInstanceId;
             mesh.stockPart = true;
             mesh.paintMaterialHash = 0;
             mesh.boneTransform = ModelMat4{};

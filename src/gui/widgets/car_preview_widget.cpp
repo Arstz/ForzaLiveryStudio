@@ -749,6 +749,33 @@ QString sharedTextureEntry(const QString &path) {
     return offset < 0 ? QString() : normalized.mid(offset + marker.size());
 }
 
+bool isDiagnosticSwatch(const QString &path) {
+    constexpr auto kDiagnosticSuffixes = std::array{
+        QLatin1StringView("_9bc78e78-12e9-45b7-a907-3e62b84af58c.swatchbin"),
+        QLatin1StringView("_c595a526-f754-40c4-95ae-493d5d4aa351.swatchbin"),
+        QLatin1StringView("_b4d7a9dd-3d1b-489c-94ba-17de943ad80f.swatchbin"),
+        QLatin1StringView("_9fe16d5d-c41d-4be6-a49d-4b93d63527b9.swatchbin"),
+        QLatin1StringView("_dea978ce-60d6-4df7-93db-4a4cca12a5b8.swatchbin"),
+        QLatin1StringView("_562303fa-94b9-44d0-aa78-7cdd8845774c.swatchbin"),
+        QLatin1StringView("_2f30156b-934e-4602-a540-fd72e692d6a6.swatchbin"),
+        QLatin1StringView("_c19ceeb7-6b14-4d13-824c-65615c5b3e42.swatchbin"),
+        QLatin1StringView("_34b98759-5371-46f7-8d59-db900a7ef1ad.swatchbin"),
+        QLatin1StringView("_49f9fdc2-e399-4f2a-8ed0-9f2828075429.swatchbin"),
+        QLatin1StringView("_9fc5e80e-981f-44b4-9db5-621a7695ef83.swatchbin"),
+        QLatin1StringView("_25aa514b-7832-4c92-809f-cfce8f2bc9e3.swatchbin"),
+        QLatin1StringView("_737c4cc3-e216-4ec2-b1a4-10038d655e26.swatchbin"),
+        QLatin1StringView("_eb8686ca-e4e5-49a5-8c0b-4696efdef72f.swatchbin"),
+        QLatin1StringView("_61f59799-fce2-4986-b314-c689054d0992.swatchbin"),
+        QLatin1StringView("_28ff5540-d949-4b20-a153-4988f6f16a55.swatchbin"),
+        QLatin1StringView("_3f5b86bd-eed7-4cbb-90f1-4d83df5e78ef.swatchbin"),
+        QLatin1StringView("_95db65f5-2a39-4170-b9a0-c3ca72834a97.swatchbin"),
+    };
+    const QString entry = sharedTextureEntry(path);
+
+    return std::any_of(kDiagnosticSuffixes.cbegin(), kDiagnosticSuffixes.cend(),
+        [&entry](QLatin1StringView suffix) { return entry.endsWith(suffix); });
+}
+
 QByteArray readLocalAsset(const QString &path) {
     if (path.isEmpty()) return {};
     QFile file(path);
@@ -1092,7 +1119,8 @@ void resolveModelMaterials(
             };
             QSet<NativeTextureSlot> authored;
             for (const auto &parameter : parameters) {
-                if (parameter.type == fls::ModelMaterialParameterType::Texture2D) {
+                if (parameter.type == fls::ModelMaterialParameterType::Texture2D
+                    && !parameter.texturePath.isEmpty() && !isDiagnosticSwatch(parameter.texturePath)) {
                     if (const auto shaderParameter = fls::shaderTextureParameter(*mesh.material, parameter)) {
                         authored.insert(textureSlot(*shaderParameter));
                     }
@@ -1101,7 +1129,8 @@ void resolveModelMaterials(
             QSet<NativeTextureSlot> assigned;
             for (auto it = parameters.crbegin(); it != parameters.crend(); ++it) {
                 const auto &parameter = *it;
-                if (parameter.type != fls::ModelMaterialParameterType::Texture2D || parameter.texturePath.isEmpty()) {
+                if (parameter.type != fls::ModelMaterialParameterType::Texture2D || parameter.texturePath.isEmpty()
+                    || isDiagnosticSwatch(parameter.texturePath)) {
                     continue;
                 }
                 const auto shaderParameter = fls::shaderTextureParameter(*mesh.material, parameter);

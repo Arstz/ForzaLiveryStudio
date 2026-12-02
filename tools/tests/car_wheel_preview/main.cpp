@@ -136,6 +136,54 @@ void testSelectionPolicy() {
         "unknown tire choice changed the configuration");
 }
 
+void testRimFlangeFit() {
+    const auto addRing = [](fls::CarMesh &mesh, float x, float radius) {
+        const auto points = std::array<fls::ModelVec3, 4>{
+            {{x, radius, 0.0f}, {x, 0.0f, radius}, {x, -radius, 0.0f}, {x, 0.0f, -radius}}};
+        mesh.positions.insert(mesh.positions.end(), points.begin(), points.end());
+    };
+    fls::CarMesh rim;
+    rim.sourceModelPath = QStringLiteral("scene/wheels/stock.modelbin");
+    rim.materialName = QStringLiteral("rim");
+    rim.modelInstanceId = 10;
+    rim.boneTransform.m[14] = -1.2f;
+    addRing(rim, -0.58f, 0.13f);
+    fls::CarMesh flange = rim;
+    flange.materialName = QStringLiteral("outer_rim");
+    flange.positions.clear();
+    addRing(flange, -0.80f, 0.17f);
+    addRing(flange, -0.56f, 0.17f);
+    fls::CarModel car;
+    car.meshes = {rim, flange};
+    car.wheelMounts.push_back({rim.boneTransform, rim.modelInstanceId, true, true});
+
+    fls::CarMesh tire;
+    tire.name = QStringLiteral("tire");
+    for (const float x : {0.0f, 1.0f}) {
+        addRing(tire, x, 0.1397f);
+        addRing(tire, x, 0.25f);
+    }
+    fls::CarModel tireTemplate;
+    tireTemplate.meshes.push_back(tire);
+    fls::WheelSizing sizing;
+    sizing.front.tireWidthMillimetres = 240.0f;
+    sizing.front.tireAspectPercent = 35.0f;
+    sizing.front.rimDiameterInches = 13.0f;
+    fls::appendApproximateTires(car, tireTemplate, tireTemplate, sizing);
+    require(car.meshes.size() == 3, "flange fitting did not produce a tire");
+    const auto &fitted = car.meshes.back();
+    require(fitted.modelInstanceId == rim.modelInstanceId, "fitted tire lost its wheel mount");
+    fls::ModelBounds bounds;
+    bounds.include(fitted);
+    constexpr float kTolerance = 0.0001f;
+    require(std::abs(bounds.minimum.x + 0.80f) < kTolerance && std::abs(bounds.maximum.x + 0.56f) < kTolerance,
+        "fitted tire seated against the recessed face instead of the outboard flange");
+    require(std::abs(fitted.positions.front().y - 0.17f) < kTolerance
+        && std::abs(bounds.maximum.y - 0.2491f) < kTolerance
+        && std::abs((bounds.minimum.z + bounds.maximum.z) * 0.5f + 1.2f) < kTolerance,
+        "fitted tire lost the flange radius, axle dimensions, or world-space hub center");
+}
+
 fls::CarModel loadFixtureCar(const QString &archive, const fls::WheelSizing &sizing) {
     QString error;
     const auto extracted = fls::sharedZipExtraction(archive, &error);
@@ -360,6 +408,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         testSelectionPolicy();
+        testRimFlangeFit();
         const QStringList arguments = app.arguments();
         if (arguments.size() > 2 && arguments[1] == QStringLiteral("--tire-material")) {
             for (const auto &archive : arguments.sliced(2)) testTireMaterial(archive);

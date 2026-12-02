@@ -26,7 +26,8 @@ void verifyGameSupport() {
     gui::CarRegistry registry;
     QString error;
     const QByteArray catalog = R"({
-        "1":{"model":"First","name":"First car","version":"FH1, FH5, FM7","games":{"FM7":{"model":"FirstLegacy"}}},
+        "1":{"model":"First","name":"2013 First car","year":2013,"version":"FH1, FH5, FM7",
+             "games":{"FH1":{"year":2012},"FM7":{"model":"FirstLegacy","name":"2010 Legacy car"}}},
         "2":{"model":"Second","name":"Second car","version":"FM4, FH4"},
         "3":{"model":"Third","name":"Third car","version":"FH5, fh6 , FM2023"},
         "4":{"model":"Fourth","name":"Fourth car","version":"FH5"},
@@ -46,6 +47,12 @@ void verifyGameSupport() {
     require(registry.modelCode(1) == QStringLiteral("First"), "Model code changed during loading");
     require(registry.modelCode(1, QStringLiteral("fm7")) == QStringLiteral("FirstLegacy"), "Game model override was ignored");
     require(registry.modelCode(1, QStringLiteral("FH5")) == QStringLiteral("First"), "Canonical model fallback was lost");
+    require(registry.displayName(1, QStringLiteral(" fm7 ")) == QStringLiteral("2010 Legacy car"),
+            "Game name override was ignored");
+    require(registry.displayName(1, QStringLiteral("FH1")) == QStringLiteral("2012 First car"),
+            "Game year was ignored in the name");
+    require(registry.displayName(1, QStringLiteral("FH5")) == QStringLiteral("2013 First car"),
+            "Canonical name fallback was lost");
     require(registry.isSupported(1, QStringLiteral("FM7")), "Game availability was ignored");
 }
 
@@ -58,7 +65,10 @@ void verifyModelSources() {
         "1":{"model":"Current","name":"Car","version":"FH6, FM7, FM2023","games":{"FM7":{"model":"Legacy"}}},
         "2":{"model":"Current","name":"Older car","version":"FM7","games":{"FM7":{"model":"Legacy"}}},
         "3":{"model":"Alias","name":"Folder-named car","version":"FM7"},
-        "4":{"model":"Missing","name":"Missing car","version":"FH6, FM7"}
+        "4":{"model":"Missing","name":"Missing car","version":"FH6, FM7"},
+        "5":{"model":"MER_SLK55AMG_12","name":"2012 Mercedes-Benz SLK 55 AMG","year":2012,"version":"FH1, FM7",
+             "games":{"FH1":{"model":"LR_RangeRover_12","name":"2012 Land Rover Range Rover Supercharged"}}},
+        "6":{"model":"LR_RangeRover_12","name":"2012 Land Rover Range Rover Supercharged","year":2012,"version":"FM7"}
     })";
 
     require(temporary.isValid() && catalog.open(), "Could not create model lookup fixture");
@@ -76,6 +86,8 @@ void verifyModelSources() {
     };
     const QString legacy = createFile(QStringLiteral("FM7/media/pcfamily/Cars/Legacy/Legacy.carbin"));
     createFile(QStringLiteral("FM7/media/pcfamily/Cars/Alias/parts.CARBIN"));
+    require(fls::gameCarsDir(root.filePath(QStringLiteral("FM7/media/pcfamily"))) ==
+            root.filePath(QStringLiteral("FM7/media/pcfamily/Cars")), "Resource folder selection failed");
     require(root.mkpath(QStringLiteral("FM7/media/Cars")), "Could not create alternate car directory");
     require(root.mkpath(QStringLiteral("FH6/media/Cars")), "Could not create current car directory");
     QMap<QString, QString> folders = {
@@ -91,8 +103,6 @@ void verifyModelSources() {
     require(registry.modelAvailability({}).isEmpty(), "Unset folders reported available models");
     require(source.path == legacy && source.game == QStringLiteral("FM7"), "Missing current model did not fall back to pcfamily");
     require(fls::gameCarsDirs(folders.value(QStringLiteral("FM7"))).size() == 2, "Both car directories were not probed");
-    require(fls::gameCarsDir(root.filePath(QStringLiteral("FM7/media/pcfamily"))) ==
-            root.filePath(QStringLiteral("FM7/media/pcfamily/Cars")), "Resource folder selection failed");
     const QString motorsport = createFile(QStringLiteral("FM2023/media/pcfamily/Cars/Current.zip"));
     folders.insert(QStringLiteral("FM2023"), root.filePath(QStringLiteral("FM2023/media")));
     source = registry.findModel(1, folders);
@@ -112,6 +122,13 @@ void verifyModelSources() {
     require(source.path == current && source.game == QStringLiteral("FH6"), "Missing imported game's model blocked fallback");
     source = registry.findModel(2, folders);
     require(source.path == legacy && source.game == QStringLiteral("FM7"), "Unavailable game bypassed car support");
+    const QString mercedes = createFile(QStringLiteral("FM7/media/pcfamily/Cars/MER_SLK55AMG_12.zip"));
+    const QString rangeRover = createFile(QStringLiteral("FM7/media/pcfamily/Cars/LR_RangeRover_12.zip"));
+    require(registry.findModel(5, folders, QStringLiteral("FM7")).path == mercedes, "Canonical vehicle was lost");
+    require(registry.findModels(5, folders, QStringLiteral("FH1")).isEmpty(),
+            "Car ID collision supplied a different vehicle");
+    const auto alternate = registry.findClosestModel(5, folders, QStringLiteral("FH1"));
+    require(alternate.carId == 6 && alternate.source.path == rangeRover, "Closest model ignored the game vehicle");
     require(registry.findModel(99, folders).path.isEmpty(), "Unknown car resolved a model");
     require(registry.findModel(1, {}).path.isEmpty(), "Unset game folders searched the working directory");
     require(fls::gameCarsDirs(root.filePath(QStringLiteral("missing"))).isEmpty(), "Missing game folder resolved car directories");

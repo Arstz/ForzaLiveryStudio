@@ -350,7 +350,10 @@ constexpr quint32 kSimpleSpecularColor = 0x938926B0;
 constexpr quint32 kSpecularTint = 0x0E29312A;
 constexpr quint32 kGlossLow = 0xB9DE26A0;
 constexpr quint32 kGlossHigh = 0x52E99DA3;
+constexpr quint32 kMetalReflectanceEnabled = 0x989B026F;
+constexpr quint32 kFirstChannelDiffuseEnabled = 0x04F8F9FA;
 constexpr quint32 kFirstChannelNormalEnabled = 0x553D641D;
+constexpr quint32 kSecondChannelNormalEnabled = 0xFA9429D7;
 constexpr quint32 kFirstChannelOpacityEnabled = 0xA6BF15E8;
 constexpr quint32 kSecondChannelOpacityEnabled = 2680666280;
 constexpr quint32 kFirstChannelOpacityTiling = 0x4F90F34B;
@@ -358,11 +361,14 @@ constexpr quint32 kFirstChannelGlossEnabled = 0x5A0DA36A;
 constexpr quint32 kPaintOpacityEnabled = 3780761211;
 constexpr quint32 kCoatedOpacityEnabled = 3854322123;
 constexpr quint32 kEarlyOpacityMap = 1473893534;
+constexpr quint32 kEarlyOpacityTiling = 1955985836;
 constexpr quint32 kEarlyPaintOpacityMap = 1726300002;
 constexpr quint32 kEarlyNormalMap = 2355464081;
 constexpr quint32 kEarlyNormalTiling = 1930371206;
 constexpr quint32 kEarlyNormalStrength = 3137481076;
-constexpr quint32 kEarlyBadgeColorMap = 1842973913;
+constexpr quint32 kEarlyLampNormalTiling = 0xDAB40CEA;
+constexpr quint32 kEarlyLampNormalStrength = 0xBBEAB5EF;
+constexpr quint32 kEarlyColorMap = 1842973913;
 constexpr quint32 kEarlySpecularMap = 571256108;
 constexpr quint32 kEarlySpecularTiling = 3411007342;
 constexpr quint32 kEarlyGlossMap = 2118795745;
@@ -522,6 +528,198 @@ void applyLegacyMetalEmission(ModelMaterial &material, LegacyMaterialSurface &su
     }
 }
 
+void applyChannelOneEmissiveSurface(ModelMaterial &material, bool earlyBindings) {
+    constexpr quint32 kEmissionMapEnabled = 0x3289AC84;
+    constexpr quint32 kDiffuseColor = 0x63040D89;
+    constexpr quint32 kEmissionColor = 0x21EC1E4D;
+    constexpr quint32 kEmissionMap = 0x4E0D5E89;
+    constexpr quint32 kEarlyDiffuseTiling = 0xC19C70CD;
+    constexpr quint32 kEarlyEmissionTiling = 0xCC299F3A;
+    constexpr quint32 kDiffuseTiling = 0x5EFF55B5;
+    constexpr quint32 kEmissionTiling = 0x8C9998CD;
+    constexpr quint32 kNormalMapTiling = 0xF18DA88C;
+    constexpr quint32 kAlphaTiling = 0x84776FB1;
+    constexpr std::array kWhite = {1.0f, 1.0f, 1.0f};
+    const MaterialParameters parameters(material);
+    LegacyMaterialSurface surface;
+
+    if (parameters.enabled(kFirstChannelDiffuseEnabled)) {
+        surface.diffuseMap = kEarlyColorMap;
+        setMaterialColor(material, kWhite);
+        setLegacyDiffuseUv(material, parameters.uv(0, earlyBindings ? kEarlyDiffuseTiling : kDiffuseTiling));
+    } else {
+        setMaterialColor(material, parameters.color(kDiffuseColor, material.baseColor));
+    }
+    if (parameters.enabled(kFirstChannelNormalEnabled)) {
+        setLegacyNormal(material, surface, kEarlyNormalMap,
+                        parameters.uv(0, earlyBindings ? kEarlyNormalTiling : kNormalMapTiling),
+                        parameters.number(kEarlyNormalStrength, material.normalIntensity));
+    }
+    if (parameters.enabled(kFirstChannelOpacityEnabled)) {
+        surface.opacityMap = kEarlyOpacityMap;
+        material.alphaUv = parameters.uv(0, earlyBindings ? kEarlyOpacityTiling : kAlphaTiling);
+    }
+    material.emissiveColor = parameters.color(kEmissionColor, material.emissiveColor);
+    if (parameters.enabled(kEmissionMapEnabled)) {
+        surface.emissionMap = kEmissionMap;
+        material.emissiveUv = parameters.uv(0, earlyBindings ? kEarlyEmissionTiling : kEmissionTiling);
+        material.emissiveIntensity = 0.0f;
+    }
+    material.legacySurface = surface;
+}
+
+void applyEarlyLampGlassSurface(ModelMaterial &material, LegacyMaterialSurface &surface,
+                                const MaterialParameters &parameters, const QString &program) {
+    using material_hashes::parameter::kFirstGenerationGlassNormal;
+    constexpr quint32 kOpacityLow = 0xC20EBA8D;
+    constexpr quint32 kOpacityHigh = 0x2939018E;
+    constexpr quint32 kBulbOpacityEnabled = 0x6F7AB052;
+    constexpr quint32 kBulbGlossEnabled = 0xB9021E96;
+    constexpr quint32 kBulbGlossMap = 0x7E4A41E1;
+    constexpr quint32 kBulbGlossTiling = 0x3EC91ED5;
+    constexpr quint32 kBulbEmissionEnabled = 0x0BF3318B;
+    constexpr quint32 kBulbEmissionColor = 0x9BCED46E;
+    constexpr quint32 kBulbEmissionMap = 0x35C82561;
+    constexpr quint32 kBulbEmissionTiling = 0xB879D9F0;
+    constexpr quint32 kBulbEmissionIntensity = 0x6F45C5F1;
+    constexpr quint32 kBulbUsesMapColor = 0xFF67EE82;
+    constexpr std::array kWhite = {1.0f, 1.0f, 1.0f};
+    const bool sealedLens = program == QStringLiteral("glm_ch1bumpglass.shaderbin");
+    const bool outerLens = program == QStringLiteral("rad_gls_ch2bumpglass.shaderbin");
+    const float opacity = parameters.number(kOpacityLow, material.glassOpacity.primary.value_or(material.opacity));
+    const float gloss = parameters.number(kGlossHigh, material.gloss);
+    material.glass = true;
+    material.glassOpacity.primary = std::clamp(opacity, 0.0f, 1.0f);
+    material.gloss = std::clamp(gloss, 0.0f, 1.0f);
+
+    if (sealedLens || (!outerLens && parameters.enabled(kBulbOpacityEnabled))) {
+        surface.opacityMap = kEarlyOpacityMap;
+        material.alphaUv = parameters.uv(0, kEarlyOpacityTiling);
+        material.glassOpacity.secondary = std::clamp(parameters.number(kOpacityHigh, opacity), 0.0f, 1.0f);
+        material.glassOpacity.interpolateAlphaTexture = true;
+    }
+    if (sealedLens || outerLens || parameters.enabled(kFirstChannelNormalEnabled)) {
+        setLegacyNormal(material, surface, sealedLens ? kFirstGenerationGlassNormal : kEarlyNormalMap,
+                        parameters.uv(outerLens ? 1 : 0, sealedLens ? kEarlyLampNormalTiling : kEarlyNormalTiling),
+                        parameters.number(sealedLens ? kEarlyLampNormalStrength : kEarlyNormalStrength,
+                                          material.normalIntensity));
+    }
+    if (sealedLens || outerLens) return;
+    if (parameters.enabled(kBulbGlossEnabled)) {
+        surface.glossMap = kBulbGlossMap;
+        surface.glossUv = parameters.uv(0, kBulbGlossTiling);
+        surface.glossRange = {std::clamp(parameters.number(kGlossLow, gloss), 0.0f, 1.0f), material.gloss};
+    }
+    material.emissionEnabled = parameters.enabled(kBulbEmissionEnabled);
+    if (!*material.emissionEnabled) return;
+
+    material.emissiveIntensity = parameters.number(kBulbEmissionIntensity, 1.0f);
+    const auto emissionUv = parameters.uv(0, kBulbEmissionTiling);
+    if (parameters.enabled(kBulbUsesMapColor)) {
+        surface.emissionMap = kBulbEmissionMap;
+        material.emissiveUv = emissionUv;
+        material.emissiveColor = kWhite;
+        material.usesTintedEmission = true;
+    } else {
+        surface.emissionMaskMap = kBulbEmissionMap;
+        material.emissiveMaskUv = emissionUv;
+        material.emissiveColor = parameters.color(kBulbEmissionColor, kWhite);
+    }
+}
+
+void applyEarlyLampReflectorSurface(ModelMaterial &material, LegacyMaterialSurface &surface,
+                                    const MaterialParameters &parameters, bool masked) {
+    using material_hashes::parameter::kFirstGenerationGlassNormal;
+    constexpr quint32 kSimpleNormalEnabled = 0x76C4A90E;
+    constexpr quint32 kEmissionColor = 0x448306EA;
+    constexpr quint32 kEmissionIntensity = 0xA7CAF8DD;
+    constexpr quint32 kEmissionMap = 0x312DBAD1;
+    constexpr quint32 kEmissionTiling = 0x86C07C76;
+    constexpr quint32 kEmissionMask = 0x3380008B;
+    constexpr quint32 kEmissionMaskTiling = 0x46E92CB5;
+    constexpr quint32 kEmissionMaskEnabled = 0x08B2C17F;
+    constexpr quint32 kMaskedEmissionMapEnabled = 0x7C8275D5;
+    constexpr quint32 kSimpleUseMapColor = 0x07ACB91F;
+    constexpr quint32 kSimpleEmissionMapEnabled = 0xDFD4F37C;
+    constexpr std::array kWhite = {1.0f, 1.0f, 1.0f};
+    constexpr std::array kDielectric = {0.04f, 0.04f, 0.04f};
+    if (parameters.enabled(kMetalReflectanceEnabled)) {
+        setLegacySpecular(material, parameters.color(kSimpleSpecularColor, kDielectric));
+    } else {
+        material.hasMetallic = true;
+        material.metallic = 0.0f;
+    }
+    if (parameters.enabled(masked ? kDetailNormalEnabled : kSimpleNormalEnabled)) {
+        setLegacyNormal(material, surface, kFirstGenerationGlassNormal, parameters.uv(0, kEarlyLampNormalTiling),
+                        parameters.number(kEarlyLampNormalStrength, material.normalIntensity));
+    }
+    material.emissionEnabled = !masked || parameters.enabled(kEmissionMaskEnabled);
+    if (!*material.emissionEnabled) return;
+
+    const auto emissionUv = parameters.uv(0, kEmissionTiling);
+    material.emissiveColor = parameters.color(kEmissionColor, material.emissiveColor);
+    material.emissiveIntensity = parameters.number(kEmissionIntensity, 1.0f);
+    if (masked) {
+        surface.emissionMaskMap = kEmissionMask;
+        material.emissiveMaskUv = parameters.uv(0, kEmissionMaskTiling);
+        if (parameters.enabled(kMaskedEmissionMapEnabled)) {
+            surface.emissionMap = kEmissionMap;
+            material.emissiveUv = emissionUv;
+            material.usesTintedEmission = true;
+        }
+    } else if (parameters.enabled(kSimpleUseMapColor)) {
+        material.emissiveColor = kWhite;
+        if (parameters.enabled(kSimpleEmissionMapEnabled)) {
+            surface.emissionMap = kEmissionMap;
+            material.emissiveUv = emissionUv;
+            material.usesTintedEmission = true;
+        }
+    } else {
+        surface.emissionMaskMap = kEmissionMap;
+        material.emissiveMaskUv = emissionUv;
+    }
+}
+
+bool applyEarlyLampShaderSurface(ModelMaterial &material, const QString &program) {
+    const MaterialParameters parameters(material);
+    LegacyMaterialSurface surface;
+    const bool maskedReflector = program == QStringLiteral("lighting_ch1normlite_ch1mask.shaderbin");
+
+    if (program == QStringLiteral("glm_ch1bumpglass.shaderbin")
+        || program == QStringLiteral("rad_gls_ch2bumpglass.shaderbin")
+        || program == QStringLiteral("gls_ch1glossopacityemissive.shaderbin")) {
+        applyEarlyLampGlassSurface(material, surface, parameters, program);
+    } else if (maskedReflector || program == QStringLiteral("lighting_ch1simple.shaderbin")) {
+        applyEarlyLampReflectorSurface(material, surface, parameters, maskedReflector);
+    } else if (program == QStringLiteral("rad_ch2_diffnorm.shaderbin")) {
+        constexpr quint32 kDiffuseEnabled = 0x05A401E7;
+        constexpr quint32 kDiffuseMap = 0x294DA6FC;
+        constexpr quint32 kDiffuseTiling = 0x519B26A1;
+        constexpr quint32 kMetalTint = 0xC017A27E;
+        constexpr std::array kWhite = {1.0f, 1.0f, 1.0f};
+        material.hasMetallic = true;
+        material.metallic = 0.0f;
+        if (parameters.enabled(kMetalReflectanceEnabled)) {
+            const auto reflectance = parameters.color(kSimpleSpecularColor, material.baseColor);
+            const auto tint = parameters.color(kMetalTint, kWhite);
+            setLegacySpecular(material, {reflectance[0] * tint[0], reflectance[1] * tint[1], reflectance[2] * tint[2]});
+        } else if (parameters.enabled(kDiffuseEnabled)) {
+            surface.diffuseMap = kDiffuseMap;
+            material.diffuseUv = parameters.uv(1, kDiffuseTiling);
+            setMaterialColor(material, kWhite);
+        }
+        if (parameters.enabled(kSecondChannelNormalEnabled)) {
+            setLegacyNormal(material, surface, kEarlyNormalMap, parameters.uv(1, kEarlyNormalTiling),
+                            parameters.number(kEarlyNormalStrength, material.normalIntensity));
+        }
+    } else {
+        return false;
+    }
+    material.legacySurface = surface;
+
+    return true;
+}
+
 void applyLegacyBadgeSurface(ModelMaterial &material, LegacyMaterialSurface &surface,
                              const MaterialParameters &parameters, bool separateMasks, bool earlyBindings) {
     constexpr std::array kWhite = {1.0f, 1.0f, 1.0f};
@@ -555,7 +753,7 @@ void applyLegacyBadgeSurface(ModelMaterial &material, LegacyMaterialSurface &sur
 
     setMaterialColor(material, mappedColor ? kWhite : parameters.color(kBadgeColor, kWhite));
     if (mappedColor) {
-        surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
+        surface.diffuseMap = earlyBindings ? kEarlyColorMap : kLegacyColorMap;
         material.diffuseUv = MaterialUvMapping{};
     }
     if (separateMasks) {
@@ -625,7 +823,7 @@ void applyLegacyBadgeGlossSurface(ModelMaterial &material, LegacyMaterialSurface
     material.useDiffuseTexture = mappedColor;
     setMaterialColor(material, mappedColor ? kWhite : parameters.color(kDiffuseColor, kWhite));
     if (mappedColor) {
-        surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
+        surface.diffuseMap = earlyBindings ? kEarlyColorMap : kLegacyColorMap;
         material.diffuseUv = parameters.uv(0, earlyBindings ? kEarlyDiffuseTiling : kDiffuseTiling);
     } else if (mappedGloss || blend.usesReflectanceMask) {
         surface.glossMap = earlyBindings ? kEarlyGlossMap : kLegacyGlossMap;
@@ -799,7 +997,7 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
     } else if (program == QStringLiteral("lod1interior.shaderbin")) {
         constexpr quint32 kInteriorLightMap = 34284267;
         setMaterialColor(material, kWhite);
-        surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
+        surface.diffuseMap = earlyBindings ? kEarlyColorMap : kLegacyColorMap;
         surface.diffuseAlpha = true;
         if (earlyBindings) {
             surface.glossMap = kEarlyGlossMap;
@@ -810,10 +1008,9 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
         return;
     } else if (metal || channelTwo || channelOne || interiorDual) {
         constexpr quint32 kEarlyColorTiling = 3248255181;
-        constexpr quint32 kEarlyOpacityTiling = 1955985836;
         const bool firstChannel = channelOne || interiorDual || firstChannelMetal;
         const auto sharedUv = parameters.secondChannelUv();
-        const bool mappedColor = firstChannel && !metal && parameters.enabled(0x04F8F9FA);
+        const bool mappedColor = firstChannel && !metal && parameters.enabled(kFirstChannelDiffuseEnabled);
         const bool mappedSpecular = parameters.enabled(firstChannel ? 0x0F70E9CC : 0x6F80D6E1);
         const quint32 colorHash = firstChannel ? (interiorDual ? 0x57C321A6 : 0xF51639BE) : 0xEF5CCE09;
         const auto color = metal ? kBlack : parameters.color(colorHash, kWhite);
@@ -822,7 +1019,7 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
         const auto tint = parameters.color(kSpecularTint, kWhite);
         setLegacySpecular(material, {specular[0] * tint[0], specular[1] * tint[1], specular[2] * tint[2]});
         if (mappedColor) {
-            surface.diffuseMap = earlyBindings ? kEarlyBadgeColorMap : kLegacyColorMap;
+            surface.diffuseMap = earlyBindings ? kEarlyColorMap : kLegacyColorMap;
             setMaterialColor(material, parameters.color(interiorDual ? 0x5AE9F6C5 : 0x1F3EB7A9, kWhite));
             setLegacyDiffuseUv(material, parameters.uv(0, earlyBindings ? kEarlyColorTiling : 0x7590AB0C));
         } else if (mappedSpecular && (metal || material.metallic > 0.0f)) {
@@ -831,7 +1028,7 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
             const quint32 specularTiling = earlyBindings ? kEarlySpecularTiling : 0x3A458AF9;
             setLegacyDiffuseUv(material, firstChannel ? parameters.uv(0, specularTiling) : sharedUv);
         }
-        if (parameters.enabled(firstChannel ? kFirstChannelNormalEnabled : 0xFA9429D7)) {
+        if (parameters.enabled(firstChannel ? kFirstChannelNormalEnabled : kSecondChannelNormalEnabled)) {
             const auto uv = firstChannel ? parameters.uv(0, normalTiling)
                 : metal ? parameters.secondChannelUv(normalTiling) : sharedUv;
             setLegacyNormal(material, surface, earlyBindings ? kEarlyNormalMap : kNormalTexture, uv, normalStrength);
@@ -898,7 +1095,7 @@ void applyLegacyShaderSurface(ModelMaterial &material, const QString &program, b
             material.alphaUv = parameters.uv(0, kFirstChannelOpacityTiling);
         }
         const quint32 primaryReflectance = wetInteriorEmbossed ? kSimpleSpecularColor : 0x8ECDBAD4;
-        const quint32 reflectance = parameters.enabled(0x989B026F) ? primaryReflectance : 0x2A257AE0;
+        const quint32 reflectance = parameters.enabled(kMetalReflectanceEnabled) ? primaryReflectance : 0x2A257AE0;
         if (!mappedColor) setLegacySpecular(material, parameters.color(reflectance, kDielectric));
         if (parameters.enabled(kFirstChannelNormalEnabled)) {
             setLegacyNormal(material, surface, kNormalTexture, parameters.uv(0, kNormalTiling), normalStrength);
@@ -967,7 +1164,7 @@ void applyCarbonWeave(ModelMaterial &material, const MaterialParameters &paramet
                                 (tintA[2] + tintB[2]) * 0.5f});
 }
 
-void applyCurrentShaderSurface(ModelMaterial &material, const QString &program) {
+bool applyPbrShaderSurface(ModelMaterial &material, const QString &program) {
     using namespace material_hashes::parameter;
     constexpr quint32 kUniqueLivery = 4051335103;
     constexpr quint32 kStandardNormalStrength = 3446342299;
@@ -980,12 +1177,12 @@ void applyCurrentShaderSurface(ModelMaterial &material, const QString &program) 
             applyCarbonWeave(material, parameters);
             material.roughnessShift = parameters.number(kRoughnessShift, material.roughnessShift);
         }
-        return;
+        return true;
     }
     const bool standard = program == QStringLiteral("car_standard.shaderbin");
     if (!standard && program != QStringLiteral("car_standard_coated.shaderbin")
         && program != QStringLiteral("car_standard_emissive.shaderbin")
-        && program != QStringLiteral("car_standard_fabric.shaderbin")) return;
+        && program != QStringLiteral("car_standard_fabric.shaderbin")) return false;
 
     constexpr quint32 kOverrideDiffuseTiling = 3102088726;
     constexpr quint32 kBaseColorTilingOverride = 289723392;
@@ -1012,6 +1209,8 @@ void applyCurrentShaderSurface(ModelMaterial &material, const QString &program) 
     material.alphaUv = mapped(kOverrideAlphaTiling, kAlphaTilingOverride);
     material.normalIntensity = parameters.number(kStandardNormalStrength, material.normalIntensity);
     material.roughnessShift = parameters.number(kRoughnessShift, material.roughnessShift);
+
+    return true;
 }
 
 WindowSurface windowSurfaceForShader(const QString &program) {
@@ -1066,9 +1265,12 @@ void applyEffectiveParameters(ModelMaterial &material) {
     material.glass |= material.windowSurface != WindowSurface::None;
     const bool earlyBindings = material.shaderBindingLayout == ShaderBindingLayout::EarlyLegacy;
     const bool legacyBindings = material.shaderBindingLayout == ShaderBindingLayout::Legacy;
-    if (!(earlyBindings || legacyBindings) || !applyLegacyBadgeShader(material, program, earlyBindings)) {
-        if (earlyBindings || legacyBindings) applyLegacyShaderSurface(material, program, earlyBindings);
-        else applyCurrentShaderSurface(material, program);
+    if (earlyBindings && applyEarlyLampShaderSurface(material, program)) return;
+    if (program == QStringLiteral("ch1emissive_difnorm.shaderbin")) {
+        applyChannelOneEmissiveSurface(material, earlyBindings);
+    } else if (!applyPbrShaderSurface(material, program) && (earlyBindings || legacyBindings)
+        && !applyLegacyBadgeShader(material, program, earlyBindings)) {
+        applyLegacyShaderSurface(material, program, earlyBindings);
     }
     if (program == QStringLiteral("glm_ch2_illuminatingglass_ch1mask.shaderbin")
         || program == QStringLiteral("glm_ch2bumpch1mask.shaderbin")
