@@ -38,6 +38,7 @@ constexpr int kPaintSize = kPaintRecordCount * kPaintRecordSize + kPaintTailSize
 constexpr int kPaintColorOffset = 3;
 constexpr int kSectionLimit = 1000;
 constexpr int kSpoilerLimit = 100;
+constexpr int kLeftSlot = 3;
 constexpr int kSpoilerSlot = kBodyLiverySectionCount - 1;
 constexpr int kProfileIdSize = 8;
 constexpr int kGroupMaskFlag = 64;
@@ -518,7 +519,12 @@ QByteArray encodeMotorsport2Livery(const Project &project, const QByteArray &cre
     appendBeU32(payload, kMotorsport2Version);
     for (int slot = 0; slot < kBodyLiverySectionCount; ++slot) {
         EncodedChildren section;
-        appendMotorsport2Artwork(section, sections[slot], invertAffine(liverySectionCanvasTransform(slot)));
+        Matrix3 adjustment = invertAffine(liverySectionCanvasTransform(slot));
+
+        if (slot == kLeftSlot) {
+            adjustment = multiply(adjustment, affine(-1.0, 0.0, 0.0, 0.0, -1.0, 0.0));
+        }
+        appendMotorsport2Artwork(section, sections[slot], adjustment);
         validateSectionCount(slot, section.shapes, VinylFormat::Motorsport2);
         appendBeU16(payload, static_cast<quint16>(section.shapes));
         payload.append(section.bytes);

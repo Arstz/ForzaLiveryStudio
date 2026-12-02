@@ -24,6 +24,8 @@
 
 namespace {
 
+constexpr int kLeftSlot = 3;
+
 void require(bool condition, const QString &message) {
     if (!condition) {
         throw std::runtime_error(message.toStdString());
@@ -353,6 +355,16 @@ void testGroups(const QString &root) {
     }
 }
 
+fls::Project expectedMotorsport2LiveryArtwork(const fls::Project &source) {
+    auto expected = source;
+    auto &left = static_cast<fls::scene::Group &>(*expected.root->children.at(kLeftSlot));
+    left.x = -left.x;
+    left.y = -left.y;
+    left.rotation += 180.0;
+
+    return expected;
+}
+
 void testMotorsport2FlattenedPlacement() {
     auto project = makeLivery(fls::kBodyLiverySectionCount);
     for (const auto &child : project.root->children) {
@@ -382,13 +394,15 @@ void testMotorsport2FlattenedPlacement() {
         "FM2 normalized rotation, position and skew fields");
     require(fls::encodeProjectDocument(project) == before, "FM2 export changed the scene hierarchy");
     const auto imported = fls::importCLiveryData(raw, {}, "FM2 flattened placement");
-    compareArtwork(project, imported, "FM2 flattened placement");
+    compareArtwork(expectedMotorsport2LiveryArtwork(project), imported, "FM2 flattened placement");
     for (const auto &section : imported.root->children) {
         const auto &group = static_cast<const fls::scene::Group &>(*section);
         require(group.children.size() == 1 && group.children.front()->kind() == fls::scene::LayerKind::Shape,
                 "FM2 did not flatten the section to a shape");
         const auto matrix = group.children.front()->worldMatrix();
-        require(std::abs(matrix.m[0][2] - 43) < 0.016 && std::abs(matrix.m[1][2] - 18) < 0.016,
+        const int direction = group.liverySectionSlot == kLeftSlot ? -1 : 1;
+        require(std::abs(matrix.m[0][2] - direction * 43) < 0.016
+            && std::abs(matrix.m[1][2] - direction * 18) < 0.016,
                 "FM2 changed the composed shape position");
     }
 }
@@ -557,7 +571,7 @@ void testXbox360Assets(const QString &root) {
         static_cast<fls::scene::Group &>(*section.children.front()).takeAt(0);
     }
     auto group = fls::Project{};
-    group.root->append(livery.root->children.front()->clone());
+    group.root->append(livery.root->children.at(kLeftSlot)->clone());
     group.root->append(makeShape(19));
     livery.liveryPaint.setDefaultCarColorBgra({21, 43, 65, 255});
 
@@ -585,13 +599,13 @@ void testXbox360Assets(const QString &root) {
             "FM2 older project creator recovery");
     require(fm2Project.liveryPaint.defaultCarColorBgra() == livery.liveryPaint.defaultCarColorBgra(),
              "FM2 body paint");
-    compareArtwork(livery, fm2Project, "FM2 livery");
+    compareArtwork(expectedMotorsport2LiveryArtwork(livery), fm2Project, "FM2 livery");
 
     fls::Xbox360Credentials fm2Keys;
     fm2Keys.source = fls::Xbox360KeySource::BaseKeys;
     fm2Keys.profileId = QByteArray::fromHex("0102030405060708");
     fm2Keys.keyData.fill('q', 32);
-    auto fm2SignedProject = fm2Project;
+    auto fm2SignedProject = fm2Source;
     constexpr quint32 fm2Guid = 0xfedcba98;
     fm2SignedProject.motorsport2LiveryGuid = fm2Guid;
     fm2SignedProject = fls::decodeProjectDocument(fls::encodeProjectDocument(fm2SignedProject));
@@ -750,23 +764,31 @@ void testXbox360Samples(const QString &root, const QString &output) {
         const auto storedProject = fls::decodeProjectDocument(fls::encodeProjectDocument(source));
         fls::exportXbox360Asset(storedProject, destination, game);
         const auto roundTrip = import(destination);
-        compareArtwork(source, roundTrip, file.fileName());
         if (motorsport2 && kind == Kind::Livery) {
+            compareArtwork(expectedMotorsport2LiveryArtwork(source), roundTrip, file.fileName());
             require(fls::isLiveryAsset(bytes) && source.liveryPaint.game == "FM2" && source.carId == 0,
                     file.fileName() + " FM2 livery identification");
             const auto payload = fls::parseLiveryAsset(bytes);
             const auto expected = fm2Counts.constFind(file.fileName());
             require(expected == fm2Counts.cend() || payload.sectionCounts == *expected,
                     file.fileName() + " FM2 section counts");
-            require(source.liverySource == roundTrip.liverySource, file.fileName() + " FM2 livery payload round trip");
+            const qsizetype leftArtwork = payload.xbox360Sections[kLeftSlot].absPos + sizeof(quint16);
+            const int leftEnd = payload.xbox360Sections[kLeftSlot + 1].absPos;
+            require(source.liverySource.size() == roundTrip.liverySource.size()
+                && source.liverySource.left(leftArtwork) == roundTrip.liverySource.left(leftArtwork)
+                && source.liverySource.mid(leftEnd) == roundTrip.liverySource.mid(leftEnd),
+                file.fileName() + " FM2 payload outside Left artwork");
             require(storedProject.headerMetadata && storedProject.headerMetadata->name == file.completeBaseName()
                 && storedProject.headerMetadata->creatorName == payload.creatorName
                 && storedProject.carId == 0, file.fileName() + " FM2 project metadata round trip");
-        } else if (motorsport2) {
-            const quint32 count = qFromBigEndian<quint32>(bytes.constData() + 8);
-            const qsizetype artworkEnd = fls::detail::kMotorsport2GroupHeaderSize + count * 22;
-            require(shapeCount(*source.root) == count && readFile(destination).left(artworkEnd) == bytes.left(artworkEnd),
-                    file.fileName() + " FM2 group payload round trip");
+        } else {
+            compareArtwork(source, roundTrip, file.fileName());
+            if (motorsport2) {
+                const quint32 count = qFromBigEndian<quint32>(bytes.constData() + 8);
+                const qsizetype artworkEnd = fls::detail::kMotorsport2GroupHeaderSize + count * 22;
+                require(shapeCount(*source.root) == count && readFile(destination).left(artworkEnd) == bytes.left(artworkEnd),
+                        file.fileName() + " FM2 group payload round trip");
+            }
         }
         ++plaintext;
     }
