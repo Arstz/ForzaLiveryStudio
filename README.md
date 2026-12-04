@@ -36,7 +36,7 @@ I ~hate~ love this name. A standalone C++ QT editor for Forza vinyl groups and l
 
 ## Usage
 
-Download the latest [release](https://github.com/Arstz/ForzaLiveryStudio/releases/latest), launch `ForzaLiveryStudio.exe`. Read [manual](docs/MANUAL.md) for keyboard shortcuts and tools guide.
+Download the latest [release](https://github.com/Arstz/ForzaLiveryStudio/releases/latest), launch `ForzaLiveryStudio.exe`. Read [Basic guide](docs/BASICS.html) for a quick brief, all functions are described in [manual](docs/MANUAL.md).
 
 Configure all the windows as you need them, layout will save automatically. If you want to rename the default shapes, go to `assets/vector/shape_names.json`.
 
@@ -111,7 +111,7 @@ Encoder/decoder should be pretty robust now, PGS, WGS and LIV can be read withou
 
 ## Documentation
 
-- [**User Manual**](docs/MANUAL.md) - keyboard shortcuts, tools, panels, and recommended pipelines.
+- [**User Manual**](docs/MANUAL.md) - keyboard shortcuts, tools, their options, and recommended pipelines.
 - [**Developer Guide**](docs/DEV.md) - build steps, repository layout, code map, and core entry points.
 - [**C_group Binary Format**](docs/CGROUP.md) - technical reference for the vinyl group binary payload.
 - [**C_livery Binary Format**](docs/CLIVERY.md) - technical reference for the livery binary container and embedded groups.

@@ -1,121 +1,254 @@
-# Forza Livery Studio — User Manual
+# Forza Livery Studio user manual
 
-A practical guide to the editor's workflow and tools. For
-build and developer notes see
-[DEV.md](DEV.md).
+Use the [Basics guide](BASICS.html) for your first project. This manual explains
+the editor's settings, tool options, and controls for changing how it behaves.
 
-> No shortcut guide is provided, discover them yourself by using the editor. Most shortcuts are rebindable from `Window → Settings`.
+- [Settings](#settings)
+- [Options menu](#options-menu)
+- [Tool Settings](#tool-settings)
+- [Layer and property controls](#layer-and-property-controls)
+- [Car preview and paint controls](#car-preview-and-paint-controls)
+- [Import and export choices](#import-and-export-choices)
 
-## Getting started
+## Settings
 
-Launch ForzaLiveryStudio.exe to open the main editor window. Its panels can be dragged, docked, and detached. Arrange them as you prefer; the window layout saves automatically as it changes and loads on the next launch. Use `Window->Reset Layout` to restore default.
+Open **Window → Settings** with `Ctrl+K`. Defaults below are for a fresh
+setup. Use **OK** to apply your changes.
 
-### Project
+### General
 
-There are 2 project types available in the editor `Group` and `Livery`. Currently editor supports only 1 project opened per instance. By default the editor creates an empty group project. Import an existing game asset via `File->Import`. Use `File->New Project` and choose `Layer Group` or `Livery`; a livery project will also ask you to choose a car.
+| Setting | What it does |
+| --- | --- |
+| **Game folder** | Set this for each game whose models you want to load. Choose the install folder or its `media` folder. FLS checks the standard `Cars` and `pcfamily/Cars` locations under `media`. In the car chooser, a check mark means a model was found and a tilde marks a supported car whose model is missing. |
+| **Autosave interval** | Saves changes back to the current `.3so` file every five minutes by default. Increase the interval for fewer automatic saves, or choose **Disabled** to control when the file is written. Crash recovery runs separately and also covers projects you have yet to save. |
 
-Save your work as a `.3so` project via `File->Save Project`, and reopen it with `File->Open Project`. Autosave is configurable in `Window->Settings` and updates projects that have already been saved. Recovery copies also cover unsaved work and can be restored after an unexpected exit.
+### Theme
 
-Exporting the project is done with `File->Export`, select the destination folder, game and format. Supported games are FH1–FH6, FM2–FM7 and Motorsport 2023. The export folder is named according to project metadata. If a livery fails to load ingame on an older title (endless Saving...), exit the game, delete the livery from the folder, ungroup all and export again.
+| Setting | What it does |
+| --- | --- |
+| **Theme** | Switches the editor's overall appearance. The theme and UI color changes are previewed while Settings is open. **Cancel** restores the previous appearance. |
+| **Canvas** | Choose **Theme default** or **Custom**. Set a custom background that gives your artwork enough contrast while you work. |
+| **UI color** | Selects a group of interface elements that share a color. Hover over the field to see which elements belong to the group. |
+| **Color override** | Changes the selected UI color group. **Reset color** restores that group's defaults. **Reset theme colors** clears all UI color overrides for the selected theme. |
+| **Buffer background** | Changes the background behind the clipboard preview. |
+| **Layer background** | Sets the same background options for the thumbnails in **Layers**. |
+| **Guideline color** | Changes the color and transparency of ruler guidelines. |
 
-Use `Window → Settings → Editor → Shapes catalogue` to choose the shapes available for placement. Xbox One / PC is the default. Imported Xbox 360 artwork keeps the source catalogue geometry; the importer asks for the catalogue when the file format is shared.
+### Tools
 
-When export reports incompatible shapes, choose **Remap** and click **Select remappings** to inspect the source and destination previews. The editor preselects verified geometry matches. You can choose another target shape or discard the layer. Remapping changes the exported artwork only.
+| Setting | What it does |
+| --- | --- |
+| **Arrow nudge small step** | Distance moved by an arrow key (`Left`, `Right`, `Up`, `Down`) in **Move** or **Transform**. The default is **0.1** canvas units. |
+| **Arrow nudge big step** | Distance moved with `Shift` plus an arrow key (`Shift+Left`, `Shift+Right`, `Shift+Up`, `Shift+Down`) in those tools. The default is **1.0** canvas units. |
+| **Toolbar view** | Choose **Horizontal with labels** to see tool names across the top, or **Vertical icons only** to keep the toolbar on the left. |
+| **Separate Select and Marquee tools** | Moves drag selection from **Select** to a dedicated **Marquee** tool. |
+| **Separate opacity and skew tools** | Adds dedicated **Opacity** and **Skew** buttons and moves skewing out of **Transform**. |
 
-Use `File->Export project to SVG` to save the project's vector shapes as separate SVG elements with flattened transforms and no groups, raster logos will be discarded. To export livery load the car model first, the SVG will match the UV unwrap.
+### Editor
 
-### Metadata
+| Setting | What it does |
+| --- | --- |
+| **Show visibility borders** | Draws a centered reference for the in-game viewing area at the selected **Border resolution**. |
+| **Border resolution** | Included common screen sizes: **1920×1080**, **2560×1440**, or **3840×2160**. |
+| **Generate previews with transformations applied** | Shows rotation and skew in **Layers** thumbnails when enabled and the original shape outlines when disabled. |
+| **3D livery texture scale** | Sets the preview artwork texture scale from **1×** to **8×**, with **4×** as the default. Texture scale will affect performance. |
+| **Edit values with mouse wheel** | Lets the mouse wheel change numeric fields in **Properties**. |
+| **Paste copied selection in place** | Pastes (`Ctrl+V`) at the copied coordinates when enabled and at the center of the current view when disabled. |
+| **Discard current model on livery open** | Clears the preview model when another livery opens and keeps it across projects when disabled. |
+| **Load car textures** | Loads native textures for more surface detail in **3D Preview**, which can increase loading times. |
+| **Shapes catalogue** | Chooses which set of vinyl shapes appears in the browser. Pick the catalogue for the game you plan to export to when the game uses an older set. The default is **Xbox One / PC**. Changing the setting will not replace shapes already in canvas. Export will notify you if the shapes are incompatible. |
 
-Metadata is located in `Header` widget, it will be loaded from the imported assets or created by default on new project with the creator name last used. The file would be exported as a local instance, to publish you would need to re-save it ingame and publish with Forza itself. All fields are reactive, car is changed via the button.
+### Keybinds
 
-The target-car chooser lists supported game versions beside each car. A white version label means its model was found in the configured game folder; orange means it is missing. The car name is orange when no supported model is available. Filter by car name or game version.
+Click a shortcut field and press the keys you want. An empty field means
+that command has no key assigned. If two commands use the same shortcut,
+Settings marks their fields and asks you to resolve the conflict before
+applying. Use **Reset** to restore one command's default or **Reset All**
+to restore the full list.
 
-### Shapes
+This page is also where you can assign keys to options such as **Show
+Car UV Unwrap** and **Show Section Wireframe**, and give the **Analytical**
+and **Compact** fill modes their own shortcuts.
 
-To place shapes interact with `Shapes` widget. Left-click to create a new shape. Right-click to replace the selected shape and fit the new artwork to its relative bounding box. Add and remove shapes to favourites via clicking on the star icon, shapes can be renamed by editing `assets/vector/shape_names.json` located in your install location.
+### System
 
-To place text use `Place Text` on the toolbar, choose a font and type your text. Letters are placed as a group of shapes; `Monospace` gives them fixed spacing.
+- **Icon pack** changes the application and project-file icons. Choose
+  **Light** or **Dark**. The new set takes effect on restart.
+- **File association** lets your Windows user open `.3so` files in FLS
+  by double-clicking them in Explorer. If you move the executable and
+  Settings offers to repair the association, apply Settings from the new
+  location.
 
-In a livery project, load a car model and open `Logos` in the Shapes widget to browse the logo catalog for that model’s game. Placed logos retain their original artwork when you switch preview models.
+## Options menu
 
-### Layers
+### Shape placement and editing
 
-Use `Layers` widget to select, group and reorder shapes. Drag rows to move them between groups; rows above other rows draw on top. Use `Edit->Group / Ungroup`, `Edit->Align` and `Edit->Distribute` to arrange your selection. Colors in `Swatches` are saved with the project.
+| Option | What it does |
+| --- | --- |
+| **Use Last Selected Color for New Shapes** | Gives new shapes the last selected shape's color. |
+| **Use Last Selected Shape Scale for New Shapes** | Copies the last selected shape's horizontal and vertical scale to new shapes. |
+| **Show Property Debug** | Displays source shape information or guide image details in **Properties**. |
+| **Hover shape outline** | Outlines the shape under the pointer before you click. |
+| **Auto adjust new pen handles** | Uses click-drag curve handles like Adobe's Pen tool when enabled and click-only point placement like osu! sliders when disabled. |
 
-### Guide layers
+### Guides
 
-Using raster or SVG images as your guide is very straightforward: import one by clicking `File->Import Guide Layer` or by dropping the file into the editor window. SVG source data is kept in the project and painted as scalable vector artwork on the canvas. Pixel-based tools such as Bucket and Pipette use a temporary raster working image without replacing the SVG guide. Guide layers have opacity and can be freely transformed. You can toggle their visibility and draw order (on top/on bottom) via `Options->Guides`.
+A guide layer is a reference image. A guideline is a ruler line you
+can snap to. **Options → Guides** has separate controls for each.
+To place guideline click on the rulers with `Alt` held, to remove - right click.
 
-To place guidelines left click with `Alt` held on the rulers, the guidelines can be moved, deleted with right click and locked with `Options->Guides->Lock Guidelines`.
+| Option | What it does |
+| --- | --- |
+| **Show Guide Layers** | Controls guide visibility for the whole canvas, while the eye icons in **Layers** control it for individual guides. |
+| **Show Guide Layers On Top** (`` ` ``) | Draws guides above the vinyl stack when enabled and below it when disabled. |
+| **Show Guidelines** (`Ctrl+;`) | Shows ruler lines and makes them available for automatic snapping. |
+| **Lock Guidelines** (`Ctrl+Alt+;`) | Keeps ruler lines in place while leaving visible lines available for snapping. |
+| **Delete All Guidelines** (`Ctrl+Alt+Shift+;`) | Clears the project's ruler lines in one undoable edit (`Ctrl+Z`). |
 
-### 3D preview
+### Car overlays
 
-3D preview is disabled by default, enable it with `Window->3D Preview`. With a Livery project open or car model loaded in a Group project, you can see the car with the decals applied. Configure each game's install or media folder in `Window->Settings->General`. Automatic loading searches both `media/Cars` and `media/pcfamily/Cars`. You can also load a model directly with `File->Import Car Model`. Native textures can be enabled with `Load car textures` in Settings.
+- **Show Car UV Unwrap** shows how the loaded car maps onto the 2D canvas
+  when a UV layout is available for the current section.
+- **Wireframe → Show Section Wireframe** draws the section's geometry.
+- **Wireframe in 2D canvas only** limits the wireframe to the canvas,
+  leaving **3D Preview** clear.
 
-Rotate model with left mouse button, zoom with scrollwheel and pan with middle mouse. With model loaded you can enable UV unwrap and/or wireframe with `Options->Show Car UV Unwrap` and `Options->Wireframe->Show Section Wireframe`. Enable `Options->Wireframe->Wireframe in 2D canvas only` to limit wireframe display to the canvas.
+## Tool Settings
 
-The bucket, debug, and car icons at the top right open the Paint, Parts, and LOD panels. Opening a panel closes the current panel. Click the active icon again to close it. The LOD dropdown selects the level of detail for the loaded model.
+The **Tool Settings** strip changes when you pick a tool.
 
-The Parts panel shows circular hotspots on the car. Hold the left mouse button on a hotspot to reveal a radial selector with 3D previews. Drag to a part and release to apply it. Release in the center or outside the selector, or press Escape, to cancel. Scroll while holding to browse more choices. A full body kit overrides the individual part setup. Choosing an individual part or the stock body restores that setup and leaves full-kit mode. Individual selectors offer parts compatible with the stock body. Kit-owned details are applied through the full kit. The 3D preview, paint slots, and 2D unwrap update together. Livery projects save part selections and wheel sizing and restore them when the target preview model is loaded.
+### Select, Marquee, Move, and Transform
 
-Each paint slot has a name, material selector, and a filled primary-color button. The material dropdown opens on generic finishes; hover over its final `Special` entry to unfold the special materials alongside it. Materials with two color inputs also show a secondary-color button. Click a color button to open the custom selector, which provides a saturation/value square, hue slider, hexadecimal entry, RGB and HSV fields, manufacturer-color presets, and project swatches. Color changes appear live in the 3D preview. `Done` or clicking outside commits one undo step; `Cancel` or Escape restores the starting paint. Paint edits are saved in the project and exported livery.
+| Tool | Option | What it does |
+| --- | --- | --- |
+| Select (`S`) and Marquee (`F`) | **Selection Flash** (`\`) | Briefly flashes the selected artwork as in Forza's in-game editor. |
+| Select and Marquee | **Pick by bounding box** | Picks shapes by their bounding boxes when enabled and by the area they cover when disabled. |
+| Select and Marquee | **Selected outlines** | Shows a persistent outline around selected artwork. |
+| Move (`V`) | **Auto Select** | Picks artwork when you click or start a drag, or moves the existing selection from anywhere on the canvas when disabled. |
+| Move and Transform | **Automatic snapping** | Lines up artwork with visible ruler guides and neighboring shapes, as in Figma. |
+| Transform (`T`) | **Relative Transform** | Uses the selection's axes like Forza's editor when enabled and the canvas axes when disabled. |
+| Transform | **Show handles while dragging** | Keeps the transform handles visible during a drag. |
 
-The tire hotspot selects a compound for the whole car. FH6 provides separate front and rear rim-style hotspots; other titles use one rim-style control for both axles. Stock restores each axle's original rims. Rim choices follow the model's game and car restrictions; tire previews use shared reference meshes. A paged radial selector displays `page/page_count` above or below its circle. `Wheel sizing` in the Parts panel offers catalog-backed rim diameters in inches and tire widths in millimeters for each axle. Sizing adjusts the tire profile to preserve its outer radius. Wheel choices remain independent of body-part selection; sizing follows the active body. Wheel configuration applies to the loaded preview model.
+### Pen and Bucket
 
-## Tools
+**Mode** in the Pen (`P`) settings applies to the next filled boundary
+(`Enter`), including one created by Bucket (`B`).
 
-### Select
+| Option | What it does |
+| --- | --- |
+| **Mode → Analytical** | Generally not recommended to use, unless the region is especially blocky. |
+| **Mode → Compact** | A good algorithm overall but can struggle on smaller regions. The fill dialog asks for **Outward allowance**, the distance the generated shapes may extend beyond the contour. Keep it small for a close edge or increase it where some overlap is acceptable. If you still want to fill smaller contours automatically, pick a higher allowance or you might get a lot of random small shapes. |
+| **Always on top** | Places Pen fills and saved Pen figures at the top of the layer stack when enabled and at the selection's insertion point when disabled. |
+| **Color-aware snapping** | Snaps new Pen points to nearby color boundaries. |
+| **Tolerance** (Bucket) | Raise it to join more neighboring shades into a single region. Lower it when the highlight spreads into areas you meant to leave out. Adjust it in the strip or with the mouse wheel. Hold `Alt` with the wheel to zoom instead. |
 
-Your main way to select shapes and groups. Select one with left click, or drag to select multiple shapes. Clicking with `Shift` selects the immediate group, repeat to move up the group tree. `Control` toggles a shape in the current selection. Selection follows the shape body; enable `Tool Settings->Pick by bounding box` to use its bounds.
+**Leeway** gives a Compact fill room to extend under other artwork. With a
+closed Pen boundary in **Compact** mode, `Alt`-click a group in **Layers**
+to use its covered area as leeway. `Alt`-click it again to clear the choice.
+Turn off **Always on top** so the group covers the extra vinyl.
 
-### Marquee
+Bucket can trace either pixels or vector artwork. On a raster guide,
+`Shift`-click keeps the outer boundary and drops the holes. On an SVG
+guide, the normal click uses the original curves of the filled object
+where possible. Hold `Shift` to switch to pixel tracing and use
+**Tolerance**. FLS also uses pixel tracing when the SVG artwork cannot
+provide the outline directly.
 
-Select multiple shapes intersecting a rectangle on left click and drag. This is part of Select by default; enable `Separate Select and Marquee tools` in `Window->Settings->Tools` to use it as a separate tool.
+### Saved paths, Lining, and Pipette
 
-### Move
+- **Save Path** keeps new paths as editable figures and is set separately
+  for **Pen** and **Lining**. For a single path, use **Edit → Save Pen or
+  Lining Path as Figure**. Select the figure later to edit its points or
+  change its **Color** for the next fill.
+- **Width** in **Lining** (`L`) is the stroke thickness in canvas units. Set it
+  before filling (`Enter`), or adjust it with the wheel and use `Alt` with the
+  wheel for zoom. Width changes to a saved line can be undone (`Ctrl+Z`).
+- **Auto Return** in **Pipette** (`I`) switches back to the previous tool after
+  a successful sample.
 
-This tool is used, well, to move current selection. You can toggle autoselection via `Tool Settings->Auto Select`. Dragging inside the current selection moves it. With Auto Select disabled you can drag the selection from anywhere, otherwise clicking outside it can select another shape or group. `Tool Settings->Automatic snapping` aligns geometry edges and centers with nearby visible guidelines and enables contour contact and axis alignment with other visible shapes in the active section. This option is enabled by default and shared with Transform.
+## Layer and property controls
 
-### Rotate
+- **Edit several layer flags together.** Click the eye, mask, or lock
+  on a selected row in **Layers** to apply the switch to the selection.
+  Clicking the icon on an unselected row changes just that row. Mask is
+  available for vinyl artwork.
+- **Enter arithmetic in Properties.** The decimal fields can evaluate
+  addition, subtraction, multiplication, division, and parentheses.
+  When editing several objects, the transform fields can describe the
+  selection box. A position change then moves the selection together
+  and preserves the spacing between the layers.
+- **Switch geometry by ID.** Enter a hexadecimal **Shape ID** in
+  **Properties** to swap the geometry while keeping the current
+  transform. Use **Shapes** and right-click a replacement tile when
+  you want FLS to fit the new geometry to the old bounds. Shape tiles
+  show the ID in their tooltips.
+- **Align edges or space gaps.** **Edit → Align** lines up matching
+  edges or centers and needs at least two items. **Edit → Distribute**
+  needs at least three and evens out the gaps along the chosen axis.
 
-A separate tool for rotation only, if you prefer to do rotation separately or globally.
+  - **Align Top** (`Ctrl+Shift+Up`), **Align Bottom** (`Ctrl+Shift+Down`),
+    **Align Left** (`Ctrl+Shift+Left`), **Align Right** (`Ctrl+Shift+Right`),
+    **Align Horizontal Centre** (`Ctrl+Shift+C`), **Align Vertical Centre** (`Ctrl+Shift+D`).
+  - **Distribute Vertical** (`Ctrl+Shift+V`), **Distribute Horizontal** (`Ctrl+Shift+H`).
+- **Stamp a copy.** **Edit → Stamp (Duplicate in Place)** (`Y`) duplicates
+  the selection at the original coordinates, regardless of the Paste
+  setting.
+- **Flatten a group or fold its row.** **Ungroup Flat** (`Ctrl+Shift+G`) removes nested
+  groups from a selection. **Fold All Groups** (`Ctrl+Shift+E`) collapses the rows in
+  **Layers** so you can see the stack without changing its structure.
+- **Change the view around the selection.** **Center View on Selection**
+  (`F1`) brings the selection into view. **Fit View to Visible Area**
+  (`Ctrl+0`) frames all visible content. Use **Window → Reset Layout**
+  to restore the default panel arrangement.
 
-### Opacity and Skew
+## Car preview and paint controls
 
-These tools are opt-in via `Settings` widget, used to control opacity and skew by dragging horizontally. If setting enabled it would remove separate skew anchor from the Transform tool.
+- **Paint finish and color.** Use **Manufacturer / default** or **Tint**
+  in the material list for the standard finish on that slot. Open
+  **Special** for additional finishes. Finishes with two editable colors
+  show **Primary** and **Secondary** buttons. The picker accepts
+  hex, RGB, and HSV, and offers manufacturer colors and project
+  swatches. Changes appear live. **Done** or clicking outside commits
+  the color change as one undo step (`Ctrl+Z`). **Cancel** or `Esc` restores the
+  original color.
+- **Parts and full body kits.** Hold a part hotspot to open its round
+  selector. Scroll while holding to see more choices (`PageUp` or `PageDown`).
+  Use `Left` or `Right` to highlight a choice and `Space` to apply it.
+  Release in the center, release outside, or press `Esc` to cancel. A full body kit
+  applies its own part setup. Choose an individual part or the stock body
+  to return to editing individual parts. The preview, paint slots, and
+  unwrap update together.
+- **Wheels.** Use **Wheel sizing** in **Parts** to set the available rim
+  diameters and tire widths by axle. Rim style and tire compound are
+  picked on the car's hotspots. The project saves preview parts and
+  wheel choices for the matching model.
 
-### Transform
+## Import and export choices
 
-All in one tool to move, rotate, scale and skew the selection. Applying `Shift` causes the scale to be uniform, rotate to snap 15 degree intervals. Scaling with `Alt` held would pin the selection. `Tool Settings->Automatic snapping` applies here as well.
-
-### Pipette
-
-Click a layer to sample its color, will apply it to the current selection. You can also sample the guide layer. Every sample adds this color to Swatches widget to be reused later if not already present. The default-on `Pipette Auto-Return` option returns to the previous tool after a successful sample; disable it to keep Pipette active.
-
-### Pen
-
-Pen tool will place a single hard point (red) to start a contour on left click. Subsequent left clicks will place a soft point (white) on single click or hard point on double click. Press and drag to place a smooth anchor and set the direction and length of its Bézier handles. Contour will be completed once you close it by clicking on starting point again. `Control` + left click inside a closed contour starts an interior cutout. A closed boundary can be further refined by adding point via `Control` + left click and removed via right click. To drag an existing point hold `Alt` and left click. Snapping to 15 degree interval can be achieved while `Shift` is held. Enable `Tool Settings->Color-aware snapping` to snap new Pen anchors to nearby color boundaries in the  canvas.
-
-Choose Analytical or Compact from `Tool Settings->Mode`. Pen and Bucket use the selected mode. Compact uses opaque fills and asks how far shapes may extend outside the contour. Generated shapes can be kept with a warning if the result misses its quality targets.
-
-`Tool Settings->Always on top` is on by default. New Pen fills and saved contours are inserted at the top of Layers in the current project or livery section.
-
-With a closed Pen contour in Compact mode, `Alt` + click a group in Layers to mark it as leeway. Disable `Always on top` to insert the fill below the leeway group.
-
-Saved Pen and Lining paths appear in `Layers`. Use `Edit->Save Pen or Lining Path as Figure` to save the active path, then select it to resume editing. `Properties->Color` changes its outline and fill color. Each tool has its own `Tool Settings->Save Path` checkbox, off by default. Pen saves on contour closure; Lining saves when the line is finished.
-
-Group adjacent saved contours to create a Mesh, or group contours with a Mesh to append them. Closed Pen regions are reconstructed together through a labelled constrained triangulation, resolving gaps and overlaps with the surrounding regions included. Open paths use arc correspondence. Combined material and contour winding are retained; ambiguous or invalid reconstruction is rejected. Reconstruction diagnostics are written beside the executable. Disconnected results and grouping with other object types are rejected. Select the Mesh to edit its first contour; double-click a contour boundary to switch the active contour. Moving a shared anchor updates all connected contours. Shared connection anchors must be retained while editing. Ungroup dissolves the Mesh into independent contours. See [Contour meshes](MESH.md) for the storage and connection rules.
-
->Compact fit works best on big contours with least amount of points, sometimes it might be worth to trace the contour manually
-
-### Bucket
-
-Bucket tool automates the process described in Pen by generating the contour on the selected guide layer within a given tolerance. Outer and interior traced boundaries remain editable when the tool changes to Pen. To adjust tolerance use scrollwheel, press left click to create a contour. Once done, your tool will be changed to Pen and you can fine-tune the contour. When satisfied confirm fill on `Enter`. Press `Escape` while Bucket is active to discard its preview and current contour. Some larger contours may take longer. On raster guides, click with `Shift` held to select only the outer contour with holes ignored. On SVG guides, Bucket selects the topmost filled vector object under the cursor and converts its authored path directly into an editable Pen contour without rasterization, curve sampling, or path simplification. Hold `Shift` while hovering or clicking an SVG guide to force the ordinary tolerance-based raster Bucket behavior instead. Live SVG text is resolved to the installed font's vector glyph outlines. SVG features that do not expose a reliable object contour, such as gradients, patterns, masks, clipping, text-on-path, and embedded images, automatically use the raster Bucket behavior instead.
-
->Both Bucket and Pen is not a replacement for every contour, and can have unpredictable results on finer details. For basic shapes like fonts it is still reccommended to use other means. Use both if you want to speed up the process but be aware that they might consume more shapes than if done manually.
-
->Clicking with Bucket tool on transparent pixels will still generate a contour but it will be filled with masked shapes instead upon confirmation.
-
-### Lining (experimental)
-
-Lining lets you draw an open line and fill it with shapes. New lines use black. Right-click to finish drawing, then press `Enter` to fill. **Width** in Tool Settings sets the line thickness and supports Undo and Redo.
+- **Import filters.** Search by name, creator, description, car model,
+  or manufacturer, and use the **Livery** or **Group** filter to narrow
+  the results. **Show generic forza folders** includes generic save
+  entries like garages, tunings, etc...
+- **Destination compatibility.** In **Export**, review warnings for
+  shapes, logos, masks, and the car. **Discard** leaves the affected
+  layers out of the export. For incompatible shapes, **Remap → Select
+  remappings** shows source and destination previews. Use a preselected
+  verified match, choose a different target shape, or discard the shape
+  there. Remapping is applied to the exported copy. Where **Keep** can
+  export an unsupported mask as ordinary vinyl, the dialog shows that
+  behavior in the option's tooltip.
+- **WGS profiles.** **WGS / add new container** registers an asset in the
+  save profile whose `containers.index` you select. To use WGS export, keep
+  the game closed, or you might get your save corrupted. Each game has a native
+  container option but FM2023, use a FH5 bridge and import in-game or any other
+  wgs version it supports.
+- **File and folder exports.** **PGS / asset folder** writes the artwork
+  files to an asset folder and reports its path in the status bar.
+  **Xbox 360 plaintext file** writes an unencrypted native file.
+  **Xbox 360 encrypted file** is available for supported games and asset
+  types and asks for profile details. Write encrypted for a console-compatible
+  asset, some recomps may use unique keys, hmacs or none at all.
+- **SVG export.** Use **File → Export project to SVG** to take the vector
+  artwork into another editor. FLS writes shapes with their final
+  placement and masks. For a livery, load a car model with a UV layout
+  for the sections being exported so the SVG uses that map.
