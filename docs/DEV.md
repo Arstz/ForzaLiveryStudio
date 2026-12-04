@@ -158,6 +158,12 @@ and decode `.swatchbin` textures and livery masks from game archives. Model
 preparation, material resolution, and optional texture decoding run outside the
 UI thread. Resource caches and shared preparation avoid repeated decoding.
 
+Xbox 360 packages use a big-endian carbin decoder for the versioned geometry
+and draw lists. Preview uses the packaged exterior LODs and the stock wheel
+geometry. Legacy masks use TGA or XDS images with `Masks.xml` for planar livery
+projection. The optional native textures are decoded from XDS. See
+[Xbox 360 carbin layout](https://github.com/FMdangaina/ForzaStudio-EVO/blob/main/docs/CARBIN_ALL_GAMES.md).
+
 Model imports index the car package once and resolve references by path without
 regard to case. If directories have moved, the longest unique matching path
 suffix identifies the resource. Ambiguous references remain unresolved.

@@ -790,7 +790,7 @@
 "1558":{"model":"LOT_Eleven_56","name":"1956 Lotus Eleven","year":1956,"version":"FH1, FH2, FH3, FH4, FM5, FM6, FM7","games":{"FH1":{"model":"NIS_GTR_12","name":"2012 Nissan GT-R Black Edition (R35)","year":2012}}},
 "1559":{"model":"MER_300SLR_55","name":"1955 Mercedes-Benz 300 SLR","year":1955,"version":"FH1, FH4, FH5, FH6, FM6, FM7, FM2023","games":{"FH1":{"model":"INF_IPLGCoupe_12","name":"2012 Infiniti IPL G Coupe","year":2012}}},
 "1560":{"model":"MER_63_SauberC9_89","name":"1989 Mercedes-Benz #63 Sauber-Mercedes C 9","year":1989,"version":"FH1, FM7, FM2023","games":{"FH1":{"model":"GMC_YukonXL_01","name":"2001 GMC Yukon XL","year":2001}}},
-"1561":{"model":"VW_KarmannGhia_67","name":"1967 Volkswagen Karmann Ghia","year":1967,"version":"FH1, FH4, FM7","games":{"FH1":{"model":"VOL_XC70_12","name":"2012 Volvo XC70","year":2012}}},
+"1561":{"model":"VW_KarmannGhia_67","name":"1967 Volkswagen Karmann Ghia","year":1967,"version":"FH4, FM7"},
 "1562":{"model":"VIP_Viper_13","name":"2013 SRT Viper GTS (1562)","year":2013,"version":"FH1, FH2, FH3, FH4, FH5, FH6, FM5, FM6, FM7, FM2023","games":{"FH1":{"model":"KEN_T440_12","name":"2012 Kenworth T440","year":2012},"FH4":{"name":"2013 Dodge SRT Viper GTS (1562)"},"FH5":{"name":"2013 Dodge SRT Viper GTS (1562)"},"FM5":{"name":"2013 Viper GTS (1562)"}}},
 "1563":{"model":"POR_045_GT3RSR_11","name":"2011 Porsche #45 Flying Lizard 911 GT3 RSR","year":2011,"version":"FH1, FH3, FM6, FM7","games":{"FH1":{"model":"BMW_M6_13","name":"2013 BMW M6 Coupé","year":2013}}},
 "1564":{"model":"CHE_Corvette_53","name":"1953 Chevrolet Corvette","year":1953,"version":"FH1, FH2, FH3, FH4, FH5, FH6, FM6, FM7","games":{"FH1":{"model":"HEN_VenomGT_12","name":"2012 Hennessey Venom GT","year":2012}}},

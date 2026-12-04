@@ -3291,10 +3291,11 @@ void CarModelRenderer::uploadModel(const fls::CarModel &model, int lodIndex,
             buffers->normalIntensity = legacySurface || materialData->surfaceUv ? mesh.material->normalIntensity
                 : std::max(mesh.material->normalIntensity, 0.0f);
             buffers->roughnessShift = mesh.material->roughnessShift;
+            buffers->diffuseAlpha = mesh.material->useDiffuseAlpha.value_or(
+                legacySurface ? legacySurface->diffuseAlpha : buffers->diffuseAlpha);
             if (legacySurface) {
                 buffers->authoredPaintSurface = legacySurface->paintColorTexture
                     || (isWheelPaintMesh(mesh) && mesh.material->resolvedFromResource);
-                buffers->diffuseAlpha = legacySurface->diffuseAlpha;
                 buffers->paintColorTexture = legacySurface->paintColorTexture;
                 buffers->opacityCutout = legacySurface->opacityCutout;
                 buffers->opacityFromAlpha = legacySurface->opacityFromAlpha;

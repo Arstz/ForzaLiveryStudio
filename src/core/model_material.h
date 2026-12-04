@@ -155,6 +155,7 @@ struct ModelMaterial {
     std::optional<MaterialUvMapping> emissiveMaskUv;
     std::optional<MaterialUvMapping> glassTintUv;
     std::optional<bool> useDiffuseTexture;
+    std::optional<bool> useDiffuseAlpha;
     std::optional<bool> emissionEnabled;
     std::optional<bool> emissionMaskEnabled;
     bool glass = false;

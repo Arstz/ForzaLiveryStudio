@@ -1,6 +1,7 @@
 #include "car_preview_wheels.h"
 
 #include "car_preview_widget.h"
+#include "car_registry.h"
 #include "game_paths.h"
 #include "gui_assets.h"
 #include "model_bundle.h"
@@ -41,6 +42,12 @@ QJsonObject readCatalog(const QString &name) {
     if (!file.open(QIODevice::ReadOnly)) return {};
 
     return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+const QJsonObject &rimCatalog() {
+    static const QJsonObject catalog = readCatalog(QStringLiteral("rim_ids.json"));
+
+    return catalog;
 }
 
 QJsonObject forGame(QJsonObject entry, const QString &game) {
@@ -358,11 +365,28 @@ fls::CarModel buildSelectedWheelGeometry(const WheelPreviewState &state, QString
 
 } // namespace
 
+QString stockRimModel(const QString &carModel, const QString &game) {
+    const auto &catalog = rimCatalog();
+    const QString version = game.isEmpty() ? QStringLiteral("FH1") : game.toUpper();
+    const QJsonObject assignments = catalog.value(QStringLiteral("games")).toObject()
+        .value(version).toObject().value(QStringLiteral("stock_rims")).toObject();
+    const auto &cars = sharedCarRegistry();
+    for (auto car = assignments.begin(); car != assignments.end(); ++car) {
+        if (cars.modelCode(car.key().toInt(), version).compare(carModel, Qt::CaseInsensitive) != 0) continue;
+        const auto rim = catalog.value(QStringLiteral("rims")).toObject()
+            .value(QString::number(car.value().toInt())).toObject();
+
+        return forGame(rim, version).value(QStringLiteral("model")).toString();
+    }
+
+    return {};
+}
+
 std::shared_ptr<WheelPreviewState> prepareWheelPreview(
     const fls::CarModel &model, const QString &sourcePath, const QString &game, const fls::WheelSizing &sizing,
     const QString &gameFolder) {
     auto state = std::make_shared<WheelPreviewState>();
-    const auto catalog = readCatalog(QStringLiteral("rim_ids.json"));
+    const auto &catalog = rimCatalog();
     const auto parts = readCatalog(QStringLiteral("part_names.json"));
     const auto cars = readCatalog(QStringLiteral("car_ids.json"));
     const QString version = game.isEmpty() ? QStringLiteral("FH6") : game.toUpper();

@@ -33,6 +33,10 @@ SwatchImage loadSwatchImage(const QString &path, QString *error = nullptr);
 
 SwatchImage decodeSwatchImage(const QByteArray &bytes, QString *error = nullptr);
 
+enum class Xbox360TextureStorage { TextureLayout, Linear };
+SwatchImage decodeXbox360Texture(const QByteArray &bytes,
+                               Xbox360TextureStorage storage = Xbox360TextureStorage::TextureLayout);
+
 std::vector<SwatchImage> decodeSwatchMipImages(const QByteArray &bytes, QString *error = nullptr);
 
 } // namespace fls

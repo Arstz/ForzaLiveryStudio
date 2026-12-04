@@ -5,6 +5,7 @@
 #include "material_hashes.h"
 #include "model_bundle.h"
 #include "model_material.h"
+#include "xbox360_car.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -880,7 +881,7 @@ CarModel loadCarBin(const QString &path, QString *error, const WheelSizing &whee
 }
 
 CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *error,
-                    const WheelSizing &wheels) {
+                    const WheelSizing &wheels, const QString &resourceSource) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error) {
@@ -890,6 +891,9 @@ CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *e
     }
     const QByteArray bytes = file.readAll();
     file.close();
+    if (isXbox360CarBin(bytes)) {
+        return loadXbox360Car(bytes, path, assets, wheels, resourceSource.isEmpty() ? path : resourceSource, error);
+    }
 
     QString mediaName;
     QString skeletonPath;

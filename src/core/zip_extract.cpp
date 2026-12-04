@@ -241,10 +241,17 @@ bool isCarPreviewEntry(const QString &path) {
         QStringLiteral("shaderbin"), QStringLiteral("swatchbin"), QStringLiteral("zip"),
     };
     const QString name = entry.fileName().toLower();
+    const QString suffix = entry.suffix().toLower();
+    const bool liveryMask = path.contains(QStringLiteral("LiveryMasks/"), Qt::CaseInsensitive)
+        && (suffix == QStringLiteral("tga") || suffix == QStringLiteral("xds"));
+    static const QStringList kXbox360Textures = {
+        QStringLiteral("nodamage.xds"), QStringLiteral("nodamage_lod0.xds"),
+        QStringLiteral("lights.xds"), QStringLiteral("lights_lod0.xds"),
+    };
 
-    return kPreviewExtensions.contains(entry.suffix().toLower())
+    return kPreviewExtensions.contains(suffix) || liveryMask || kXbox360Textures.contains(name)
         || name == QStringLiteral("manufacturercolors.bin") || name == QStringLiteral("locators.xml")
-        || name == QStringLiteral("masks.xml");
+        || name == QStringLiteral("masks.xml") || name == QStringLiteral("maxdata.xml");
 }
 
 bool extractZip(const QString &zipPath, const QString &destinationDir, QString *error,

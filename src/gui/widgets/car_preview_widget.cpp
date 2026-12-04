@@ -16,6 +16,7 @@
 #include "scene_view.h"
 #include "theme_manager.h"
 #include "xbox360_vinyl.h"
+#include "xbox360_car.h"
 #include "zip_extract.h"
 
 #include <QActionGroup>
@@ -1390,7 +1391,7 @@ std::shared_ptr<PreparedCar> prepareCar(
     }
     const QFileInfo source(path);
     const QFileInfo assetName(fls::gameAssetFileName(source));
-    const QString modelGame = game.isEmpty() && fls::hasFh3ObfuscatedNames(source.absolutePath())
+    QString modelGame = game.isEmpty() && fls::hasFh3ObfuscatedNames(source.absolutePath())
         ? QStringLiteral("FH3") : game;
     std::shared_ptr<QTemporaryDir> extracted;
     bool extractionReused = false;
@@ -1415,19 +1416,26 @@ std::shared_ptr<PreparedCar> prepareCar(
     }
 
     const QFileInfo modelName(fls::gameAssetFileName(QFileInfo(loadPath)));
-    const fls::WheelSizing wheelSizing = wheelSizingForModelCode(modelName.completeBaseName(), modelGame);
+    fls::WheelSizing wheelSizing = wheelSizingForModelCode(modelName.completeBaseName(), modelGame);
+    wheelSizing.stockRimModel = stockRimModel(modelName.completeBaseName(), modelGame);
     fls::CarModel model = modelName.suffix().compare(QStringLiteral("carbin"), Qt::CaseInsensitive) == 0
-        ? fls::loadCarBin(loadPath, assets, error, wheelSizing)
+        ? fls::loadCarBin(loadPath, assets, error, wheelSizing, resourceSource)
         : fls::loadModelBin(loadPath, error);
     if (model.meshes.empty()) {
         return {};
     }
     checkpoint(QStringLiteral("geometry_ms"));
-    appendSharedTireB(model, resourceSource, wheelSizing);
-    checkpoint(QStringLiteral("tires_ms"));
-    assignSharedSlotMaterials(model);
-    resolveModelMaterials(model, path, QFileInfo(loadPath).absolutePath(), assets, resourceSource, loadCarTextures);
-    auto wheelPreview = prepareWheelPreview(model, path, modelGame, wheelSizing, gameFolder);
+    std::shared_ptr<WheelPreviewState> wheelPreview;
+    if (model.xbox360Game.isEmpty()) {
+        appendSharedTireB(model, resourceSource, wheelSizing);
+        checkpoint(QStringLiteral("tires_ms"));
+        assignSharedSlotMaterials(model);
+        resolveModelMaterials(model, path, QFileInfo(loadPath).absolutePath(), assets, resourceSource, loadCarTextures);
+        wheelPreview = prepareWheelPreview(model, path, modelGame, wheelSizing, gameFolder);
+    } else {
+        if (modelGame.isEmpty()) modelGame = model.xbox360Game;
+        if (loadCarTextures) fls::loadXbox360CarTextures(model, assets, resourceSource);
+    }
     if (wheelPreview) {
         wheelPreview->loadCarTextures = loadCarTextures;
         const auto *parts = partsForModel(projectParts, carId, model, path, modelGame);

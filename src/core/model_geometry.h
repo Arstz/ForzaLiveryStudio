@@ -133,6 +133,7 @@ struct CarWheelMount {
 struct CarModel {
     QString sourcePath;
     QString mediaName;
+    QString xbox360Game;
     QStringList unresolvedModelPaths;
     std::vector<CarMesh> meshes;
     std::vector<std::vector<CarMesh>> additionalLodMeshes;

@@ -119,6 +119,13 @@ QString CarAssetIndex::scene(const QString &modelCode) const {
     const QString namedScene = resolve(modelCode + QStringLiteral(".carbin"));
     if (!namedScene.isEmpty()) return namedScene;
 
+    const QString lodZero = resolve(modelCode + QStringLiteral("_lod0.carbin"));
+    if (!lodZero.isEmpty()) return lodZero;
+    if (modelCode.endsWith(QStringLiteral("_slod"), Qt::CaseInsensitive)) {
+        const QString superLod = resolve(modelCode.chopped(4) + QStringLiteral("s_lod0.carbin"));
+        if (!superLod.isEmpty()) return superLod;
+    }
+
     QString onlyScene;
     for (auto it = pathsByName_.cbegin(); it != pathsByName_.cend(); ++it) {
         if (!it.key().endsWith(QStringLiteral(".carbin"))) continue;
@@ -143,6 +150,7 @@ QStringList carModelGames(const QString &preferredGame) {
         QStringLiteral("FH6"), QStringLiteral("FM2023"), QStringLiteral("FH5"),
         QStringLiteral("FH4"), QStringLiteral("FM7"), QStringLiteral("FH3"),
         QStringLiteral("FM6"), QStringLiteral("FH2"), QStringLiteral("FM5"),
+        QStringLiteral("FH1"), QStringLiteral("FM4"), QStringLiteral("FM3"), QStringLiteral("FM2"),
     };
     QStringList ordered = games;
     const QString preferred = preferredGame.trimmed().toUpper();
@@ -168,8 +176,9 @@ QString gameMediaDir(const QString &gameFolder) {
         || QFileInfo(gameAssetFilePath(root, QStringLiteral("pcfamily/Cars"))).isDir()) {
         return root.absolutePath();
     }
-    if (root.exists(QStringLiteral("media"))) {
-        return root.filePath(QStringLiteral("media"));
+    for (const QString &relative : {QStringLiteral("media"), QStringLiteral("game/Media"),
+                                    QStringLiteral("Mount/media")}) {
+        if (QFileInfo(root.filePath(relative)).isDir()) return root.filePath(relative);
     }
     const QString fh3Media = root.filePath(kFh3MediaDirectory);
     if (hasFh3ObfuscatedNames(fh3Media)) {

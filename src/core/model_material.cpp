@@ -1399,6 +1399,7 @@ std::shared_ptr<ModelMaterial> mergeModelMaterialDefaults(
     merged->overriddenByScene = instance.overriddenByScene;
     merged->resolvedFromResource = defaults.resolvedFromResource || instance.resolvedFromResource;
     merged->resolvedFromShader = defaults.resolvedFromShader || instance.resolvedFromShader;
+    merged->useDiffuseAlpha = instance.useDiffuseAlpha.has_value() ? instance.useDiffuseAlpha : defaults.useDiffuseAlpha;
     applyEffectiveParameters(*merged);
 
     return merged;

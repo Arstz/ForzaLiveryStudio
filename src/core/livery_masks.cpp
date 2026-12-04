@@ -87,6 +87,80 @@ void normalizeMaskCanvas(LiverySide &side) {
     side.mask = std::move(canvas);
 }
 
+SwatchMask decodeTgaMask(QByteArrayView bytes) {
+    constexpr int kHeaderSize = 18;
+    constexpr int kImageType = 2;
+    constexpr int kRunLengthImageType = 10;
+    if (bytes.size() < kHeaderSize || bytes[1] != 0
+        || (bytes[2] != kImageType && bytes[2] != kRunLengthImageType)) return {};
+    SwatchMask mask;
+    const auto u8 = [bytes](qsizetype offset) { return static_cast<quint8>(bytes[offset]); };
+    mask.width = u8(12) + (u8(13) << 8);
+    mask.height = u8(14) + (u8(15) << 8);
+    const int depth = u8(16);
+    const quint8 descriptor = u8(17);
+    const int pixelBytes = depth / 8;
+    const bool compressed = bytes[2] == kRunLengthImageType;
+    const int widthLimit = static_cast<int>(2 * kLiveryCanvasHalfWidth);
+    const int heightLimit = static_cast<int>(2 * kLiveryCanvasHalfHeight);
+    if (mask.width <= 0 || mask.width > widthLimit || mask.height <= 0 || mask.height > heightLimit
+        || (depth != 24 && depth != 32) || (descriptor & 0xc0) != 0) return {};
+
+    const int pixelCount = mask.width * mask.height;
+    qsizetype offset = kHeaderSize + u8(0);
+    mask.coverage.resize(pixelCount);
+    for (int pixel = 0; pixel < pixelCount;) {
+        if (offset >= bytes.size()) return {};
+        const quint8 packet = compressed ? u8(offset++) : 0;
+        const int count = (packet & 127) + 1;
+        const bool repeated = (packet & 128) != 0;
+        const int packetBytes = (repeated ? 1 : count) * pixelBytes;
+        if (count > pixelCount - pixel || packetBytes > bytes.size() - offset) return {};
+        for (int index = 0; index < count; ++index, ++pixel) {
+            int x = pixel % mask.width;
+            int y = pixel / mask.width;
+            if (descriptor & 0x10) x = mask.width - 1 - x;
+            if ((descriptor & 0x20) == 0) y = mask.height - 1 - y;
+            mask.coverage[y * mask.width + x] = u8(offset + (repeated ? 0 : index * pixelBytes) + 2);
+        }
+        offset += packetBytes;
+    }
+
+    return mask;
+}
+
+SwatchMask loadXbox360Mask(const QString &stem, const QString &directory, const CarAssetIndex &assets) {
+    QFile tga(assets.resolve(stem + QStringLiteral(".tga"), directory));
+    if (tga.open(QIODevice::ReadOnly)) return decodeTgaMask(tga.readAll());
+    QFile xds(assets.resolve(stem + QStringLiteral(".xds"), directory));
+    if (!xds.open(QIODevice::ReadOnly)) return {};
+    const SwatchImage image = decodeXbox360Texture(xds.readAll(), Xbox360TextureStorage::Linear);
+    if (!image.valid()) return {};
+    SwatchMask mask;
+    mask.width = image.width;
+    mask.height = image.height;
+    const size_t pixels = image.rgba.size() / 4;
+    mask.coverage.resize(pixels);
+    for (size_t pixel = 0; pixel < pixels; ++pixel) mask.coverage[pixel] = image.rgba[pixel * 4];
+
+    return mask;
+}
+
+SwatchMask centerXbox360Mask(const SwatchMask &mask) {
+    SwatchMask canvas;
+    canvas.width = std::max(mask.width, static_cast<int>(2 * kLiveryCanvasHalfWidth));
+    canvas.height = std::max(mask.height, static_cast<int>(2 * kLiveryCanvasHalfHeight));
+    const int x = (canvas.width - mask.width) / 2;
+    const int y = (canvas.height - mask.height) / 2;
+    canvas.coverage.resize(static_cast<size_t>(canvas.width) * canvas.height);
+    for (int row = 0; row < mask.height; ++row) {
+        std::copy_n(mask.coverage.data() + size_t(row) * mask.width, mask.width,
+                    canvas.coverage.data() + size_t(row + y) * canvas.width + x);
+    }
+
+    return canvas;
+}
+
 } // namespace
 
 LiveryMaskSet loadLiveryMasks(const QString &dir, QString *error) {
@@ -135,16 +209,18 @@ LiveryMaskSet loadLiveryMasks(const QString &xmlPath, const CarAssetIndex &asset
         if (kSideDefs[i].swatchStem == nullptr) {
             continue;
         }
-        const QString name = QStringLiteral("%1.swatchbin").arg(QString::fromLatin1(kSideDefs[i].swatchStem));
+        const QString stem = QString::fromLatin1(kSideDefs[i].swatchStem);
+        const QString name = stem + QStringLiteral(".swatchbin");
         QString path = assets.resolve(name, directory);
         if (path.isEmpty()) path = assets.resolve(QStringLiteral("LiveryMasks/") + name, directory);
-        if (path.isEmpty()) {
-            continue;
-        }
-        SwatchMask mask = loadSwatchMask(path);
+        SwatchMask mask = path.isEmpty() ? loadXbox360Mask(stem, directory, assets) : loadSwatchMask(path);
         if (mask.valid()) {
-            set.sides[i].mask = std::move(mask);
-            normalizeMaskCanvas(set.sides[i]);
+            if (path.isEmpty()) {
+                set.sides[i].mask = centerXbox360Mask(mask);
+            } else {
+                set.sides[i].mask = std::move(mask);
+                normalizeMaskCanvas(set.sides[i]);
+            }
             ++set.loadedMasks;
         }
     }

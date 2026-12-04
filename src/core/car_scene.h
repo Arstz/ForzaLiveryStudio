@@ -21,6 +21,7 @@ struct AxleSizing {
 };
 
 struct WheelSizing {
+    QString stockRimModel;
     AxleSizing front;
     AxleSizing rear;
 };
@@ -28,7 +29,7 @@ struct WheelSizing {
 CarModel loadCarBin(const QString &path, QString *error = nullptr,
                     const WheelSizing &wheels = {});
 CarModel loadCarBin(const QString &path, const CarAssetIndex &assets, QString *error,
-                    const WheelSizing &wheels);
+                    const WheelSizing &wheels, const QString &resourceSource = {});
 
 void appendCarRim(CarModel &car, const CarModel &rim, const CarWheelMount &mount,
                   const AxleSizing &sizing);

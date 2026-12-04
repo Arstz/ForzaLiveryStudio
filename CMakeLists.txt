@@ -103,6 +103,7 @@ add_library(fls_core STATIC
     src/core/livery_masks.cpp
     src/core/livery_masks.h
     src/core/car_scene.cpp
+    src/core/xbox360_car.cpp
     src/core/car_scene.h
     src/core/car_part_selection.cpp
     src/core/car_part_selection.h

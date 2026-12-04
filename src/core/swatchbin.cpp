@@ -4,6 +4,7 @@
 
 #include <QByteArrayView>
 #include <QFile>
+#include <QtEndian>
 
 #include <algorithm>
 #include <array>
@@ -886,6 +887,16 @@ SwatchImage decodeSurfaceImage(const TextureSurface *surface, QString *error) {
     }
 }
 
+qsizetype xbox360TileOffset(int x, int y, int pitch, int elementShift) {
+    const int macro = ((x >> 5) + (y >> 5) * (pitch >> 5)) << (elementShift + 7);
+    const int micro = ((x & 7) + ((y & 6) << 2)) << elementShift;
+    const int offset = macro + ((micro & ~15) << 1) + (micro & 15)
+        + ((y & 8) << (elementShift + 3)) + ((y & 1) << 4);
+
+    return ((offset & ~511) << 3) + ((offset & 448) << 2) + (offset & 63)
+        + ((y & 16) << 7) + ((((y & 8) >> 2) + (x >> 3)) & 3) * 64;
+}
+
 } // namespace
 
 SwatchMask decodeSwatchMask(const QByteArray &bytes, QString *error) {
@@ -909,6 +920,69 @@ SwatchImage decodeSwatchImage(const QByteArray &bytes, QString *error) {
     const auto surface = readTextureSurface(bytes, error);
 
     return surface ? decodeSurfaceImage(&*surface, error) : SwatchImage{};
+}
+
+SwatchImage decodeXbox360Texture(const QByteArray &bytes, Xbox360TextureStorage storage) {
+    constexpr int kHeaderSize = 52;
+    constexpr int kFetchOffset = 28;
+    if (bytes.size() < kHeaderSize || qFromBigEndian<quint32>(bytes.constData()) != 3) return {};
+    const auto fetchWord = [&bytes](int index) {
+        return qFromBigEndian<quint32>(bytes.constData() + kFetchOffset + index * sizeof(quint32));
+    };
+    TextureSurface surface;
+    const quint32 layout = fetchWord(0);
+    const quint32 format = fetchWord(1);
+    const quint32 dimensions = fetchWord(2);
+    const quint32 mipLayout = fetchWord(5);
+    const bool useTextureLayout = storage == Xbox360TextureStorage::TextureLayout;
+    const bool tiled = useTextureLayout && (layout >> 31) != 0;
+    const int endian = (format >> 6) & 3;
+    const int pitch = static_cast<int>((layout >> 22) & 511) * 32;
+    int blockEdge = 4;
+    int elementBytes = 16;
+    if (((mipLayout >> 9) & 3) != 1) return {};
+    surface.width = (dimensions & 8191) + 1;
+    surface.height = ((dimensions >> 13) & 8191) + 1;
+    switch (format & 63) {
+    case 6:  surface.formatEncoded = int(Encoding::R8G8B8A8); blockEdge = 1; elementBytes = 4; break;
+    case 18:
+    case 51: surface.formatEncoded = int(Encoding::Bc1); elementBytes = 8; break;
+    case 19:
+    case 52: surface.formatEncoded = int(Encoding::Bc2); break;
+    case 20:
+    case 53: surface.formatEncoded = int(Encoding::Bc3); break;
+    default: return {};
+    }
+
+    const int columns = (surface.width + blockEdge - 1) / blockEdge;
+    const int rows = (surface.height + blockEdge - 1) / blockEdge;
+    const int blockPitch = useTextureLayout ? (pitch + blockEdge - 1) / blockEdge : columns;
+    const int tiledPitch = (blockPitch + 31) & ~31;
+    const int elementShift = std::countr_zero(static_cast<unsigned>(elementBytes));
+    const qsizetype size = qsizetype(columns) * rows * elementBytes;
+    const int logWidth = std::bit_width(static_cast<unsigned>(surface.width - 1));
+    const int logHeight = std::bit_width(static_cast<unsigned>(surface.height - 1));
+    const bool packed = useTextureLayout && (mipLayout & (1u << 11)) != 0 && (std::min)(logWidth, logHeight) <= 4;
+    const int xStart = packed && logWidth <= logHeight ? 16 / blockEdge : 0;
+    const int yStart = packed && logWidth > logHeight ? 16 / blockEdge : 0;
+    const QByteArrayView payload = QByteArrayView(bytes).sliced(kHeaderSize);
+    constexpr std::array<int, 4> kEndianByteMasks = {0, 1, 3, 2};
+    if (blockPitch < columns || size > payload.size()) return {};
+    surface.pixels.resize(size);
+    char *destination = surface.pixels.data();
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < columns; ++x) {
+            const qsizetype address = tiled
+                ? xbox360TileOffset(x + xStart, y + yStart, tiledPitch, elementShift)
+                : (qsizetype(y + yStart) * blockPitch + x + xStart) * elementBytes;
+            if (address + elementBytes > payload.size()) return {};
+            for (int byte = 0; byte < elementBytes; ++byte) {
+                *destination++ = payload[address + (byte ^ kEndianByteMasks[endian])];
+            }
+        }
+    }
+
+    return decodeSurfaceImage(&surface, nullptr);
 }
 
 std::vector<SwatchImage> decodeSwatchMipImages(const QByteArray &bytes, QString *error) {
