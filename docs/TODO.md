@@ -4,6 +4,7 @@ Small changes:
 
 Medium changes:
     -Rework bucket to be object aware
+    -Support stripes
 
 Big changes:
     -Vulcan migration(?)

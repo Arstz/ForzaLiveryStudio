@@ -58,6 +58,10 @@ constexpr int kPreviewMenuInset = kUiSpacing + kUiControlBorderWidth;
 constexpr int kPreviewMenuHeaderHeight = kUiControlHeight + 2 * kUiSpacing;
 constexpr int kPreviewPanelMinimumWidth = 220;
 constexpr int kPreviewPanelMaximumWidth = 292;
+constexpr int kFrontLiverySlot = 0;
+constexpr int kBackLiverySlot = 1;
+constexpr int kTopLiverySlot = 2;
+constexpr int kSpoilerLiverySlot = 5;
 constexpr int kLiverySectionMaskSlots[fls::kLiverySideCount] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
 };
@@ -123,13 +127,15 @@ QTransform sectionPreviewOrientation(const fls::Project *project, int slot) {
     return toQTransform(fls::detail::liveryEditorOrientation(*project, slot));
 }
 
-QTransform sectionProjectionTransform(int slot) {
+QTransform sectionProjectionTransform(int slot, bool xbox360Model) {
     QTransform transform;
-    if (slot == 5 || slot == 6) {
+    const bool flipFrontOrBack = xbox360Model && (slot == kFrontLiverySlot || slot == kBackLiverySlot);
+
+    if (flipFrontOrBack || (slot == kSpoilerLiverySlot && !xbox360Model) || slot == 6) {
         transform.scale(-1.0, 1.0);
     } else if (slot == 4 || slot == 10) {
         transform.scale(-1.0, -1.0);
-    } else if (slot == 7) {
+    } else if ((slot == kTopLiverySlot && xbox360Model) || slot == 7) {
         transform.scale(1.0, -1.0);
     }
 
@@ -253,7 +259,8 @@ std::optional<ProjectedLiverySection> buildProjectedLiverySection(const fls::Pro
                                                                   const fls::scene::Group &section,
                                                                   const fls::LiveryMaskSet &masks,
                                                                   const QSize &texSize,
-                                                                  const PackedLiveryLayout &layout) {
+                                                                  const PackedLiveryLayout &layout,
+                                                                  bool xbox360Model) {
     if (!section.isLiverySection || !layout.valid) {
         return std::nullopt;
     }
@@ -285,7 +292,7 @@ std::optional<ProjectedLiverySection> buildProjectedLiverySection(const fls::Pro
     const double packedOriginX = (originPixelX - layout.textureSize.width() * 0.5) / scale;
     const double packedOriginY = (originPixelY - layout.textureSize.height() * 0.5) / scale;
     const QTransform projectionTransform = sectionPreviewOrientation(&project, slot)
-        * sectionProjectionTransform(slot);
+        * sectionProjectionTransform(slot, xbox360Model);
     collectProjectedShapes(
         section, projectionTransform, packedOriginX, packedOriginY, *projected.project.root);
     if (projected.project.root->children.empty()) {
@@ -2441,6 +2448,7 @@ void CarPreviewWidget::paintGL() {
             QVector<int> dirtyIndices;
             if (projectImportedLivery && project_->root) {
                 QSet<QString> liveSectionIds;
+                const bool xbox360Model = !model_.xbox360Game.isEmpty();
                 for (const auto &rootChild : project_->root->children) {
                     if (rootChild->kind() != fls::scene::LayerKind::Group) {
                         continue;
@@ -2454,7 +2462,7 @@ void CarPreviewWidget::paintGL() {
                         || !projectedSectionCache_.contains(section->id);
                     if (sectionDirty) {
                         if (const std::optional<ProjectedLiverySection> projected = buildProjectedLiverySection(
-                                *project_, *section, liveryMasks_, texSize, paintLayout)) {
+                                *project_, *section, liveryMasks_, texSize, paintLayout, xbox360Model)) {
                             projectedSectionCache_.insert(section->id, {projected->project, projected->clipRect});
                         } else {
                             projectedSectionCache_.remove(section->id);
