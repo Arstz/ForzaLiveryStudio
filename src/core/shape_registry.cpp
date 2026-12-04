@@ -79,6 +79,10 @@ const ShapeCatalogues &catalogueData() {
         for (auto it = aliases.constBegin(); it != aliases.constEnd(); ++it) {
             result.aliases.insert(it.key().toUShort(), static_cast<quint16>(it.value().toInt()));
         }
+        const auto legacyNativeIds = root.value(QStringLiteral("legacyNativeIds")).toObject();
+        for (auto it = legacyNativeIds.constBegin(); it != legacyNativeIds.constEnd(); ++it) {
+            result.nativeIds.insert(it.key().toUShort(), static_cast<quint16>(it.value().toInt()));
+        }
         for (int index = 0; index < static_cast<int>(kCatalogues.size()); ++index) {
             const auto object = root.value(QLatin1String(kCatalogues[index].code)).toObject();
             auto &catalogue = result.games[index];

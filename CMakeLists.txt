@@ -1014,6 +1014,7 @@ set(FLS_GUI_ASSET_FILES
     raster/logo_names.json
     raster/MissingTexture.png
     cars/car_ids.json
+    cars/fm2_livery_frames.json
     cars/part_names.json
     cars/rim_ids.json
     cars/wheel_sizes.json

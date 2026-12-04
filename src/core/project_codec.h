@@ -9,7 +9,7 @@
 
 namespace fls {
 
-inline constexpr int ProjectJsonVersion = 5;
+inline constexpr int ProjectJsonVersion = 8;
 inline constexpr char ProjectJsonFormat[] = "fls_editor_project";
 inline constexpr char LegacyProjectJsonFormat[] = "fh6_editor_project";
 

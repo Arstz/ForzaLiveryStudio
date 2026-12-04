@@ -599,6 +599,30 @@ void reparent(Harness &h) {
     require(fingerprint(*nodeIn(*restored.root, "c")) == authored, "save/reload changed authored properties");
 }
 
+void ungroupDrawOrder(Harness &h) {
+    for (const bool flatten : {false, true}) {
+        h.reset();
+        QVector<QString> order;
+        QVector<QTransform> transforms;
+        for (const auto *shape : gui::sceneShapeLeaves(*h.state->project()->root)) {
+            order.push_back(shape->id);
+            transforms.push_back(gui::sceneWorldTransform(*shape));
+        }
+        gui::EditorCommand command;
+        command.type = gui::EditorCommandType::Ungroup;
+        command.entries = {"source", "destination"};
+        command.flatten = flatten;
+        require(h.state->executeCommand(command), "batch ungroup failed");
+        const auto ungrouped = gui::sceneShapeLeaves(*h.state->project()->root);
+        require(ungrouped.size() == order.size(), "batch ungroup changed the shape count");
+        for (int index = 0; index < order.size(); ++index) {
+            require(ungrouped[index]->id == order[index], "batch ungroup changed the draw order");
+            sameWorld(transforms[index], gui::sceneWorldTransform(*ungrouped[index]), order[index]);
+        }
+        h.validate();
+    }
+}
+
 void singleChildGroups(Harness &h) {
     for (const QString &action : {QString("delete_selected"), QString("cut")}) {
         h.reset();
@@ -1596,6 +1620,7 @@ int main(int argc, char **argv) {
         layerSelection(harness);
         properties(harness);
         reparent(harness);
+        ungroupDrawOrder(harness);
         singleChildGroups(harness);
         rejectedMoves(harness);
         actions(harness);

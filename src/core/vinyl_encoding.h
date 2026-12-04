@@ -26,6 +26,7 @@ struct VinylShapePlacement {
 
 VinylShapePlacement vinylShapePlacement(
     const scene::Shape &shape, const std::optional<Matrix3> &worldAdjustment = std::nullopt);
+VinylShapePlacement vinylShapePlacementFromWorldMatrix(const scene::Shape &shape, const Matrix3 &worldMatrix);
 QVector<QPointF> vinylShapeCorners(const VinylShapePlacement &shape, const QPointF &halfExtents);
 void appendVinylShapeRecord(QByteArray &out, const VinylShapePlacement &shape,
                             double offsetX, double offsetY, quint8 shapeMarker,

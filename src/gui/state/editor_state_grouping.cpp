@@ -158,10 +158,17 @@ void EditorState::ungroupEntries(const QVector<QString> &entryIds, bool flatten)
     QSet<QString> selectedLeaves;
     for (const QString &entryId : entries) {
         fls::scene::Group *parent = groupForId(parentGroupForEntry(entryId));
-        const auto *mesh = dynamic_cast<const fls::scene::Mesh *>(sceneNode(entryId));
-        if (parent != nullptr && mesh != nullptr) {
-            const int row = projectIndexCache().orderByChild.value(entryId, -1);
-            const auto removed = takeEntry(entryId);
+        if (parent == nullptr) continue;
+
+        const auto entry = std::ranges::find_if(parent->children, [&entryId](const auto &child) {
+            return child->id == entryId;
+        });
+        if (entry == parent->children.end()) continue;
+
+        const int row = static_cast<int>(entry - parent->children.begin());
+        if ((*entry)->kind() == fls::scene::LayerKind::Mesh) {
+            const auto removed = parent->takeAt(row);
+            const auto *mesh = static_cast<const fls::scene::Mesh *>(removed.get());
             for (int index = 0; index < mesh->data.contours.size(); ++index) {
                 const auto &contour = mesh->data.contours[index];
                 auto figure = std::make_unique<fls::scene::ContourFigure>();
@@ -178,15 +185,11 @@ void EditorState::ungroupEntries(const QVector<QString> &entryIds, bool flatten)
             invalidateProjectIndexCache();
             continue;
         }
-        fls::scene::Group *group = groupForId(entryId);
-        if (parent == nullptr || group == nullptr || group->isLiverySection) {
+        const auto *group = dynamic_cast<const fls::scene::Group *>(entry->get());
+        if (group == nullptr || group->isLiverySection) {
             continue;
         }
-        const int row = projectIndexCache().orderByChild.value(entryId, -1);
-        std::unique_ptr<fls::scene::Layer> removed = takeEntry(entryId);
-        if (!removed) {
-            continue;
-        }
+        auto removed = parent->takeAt(row);
         std::vector<std::unique_ptr<fls::scene::Layer>> replacement;
         if (flatten) {
             flattenLeaves(std::move(removed), fls::Matrix3{}, replacement);

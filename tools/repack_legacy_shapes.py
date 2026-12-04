@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import json
+import math
 from pathlib import Path
 from subprocess import run
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -86,6 +87,119 @@ def model_bounds(model):
     return [left, top, max(v[0] for v in vertices) - left, max(v[1] for v in vertices) - top]
 
 
+def same_measurements(first, second):
+    return all(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-4)
+               for a, b in zip(model_bounds(first) + first["size"], model_bounds(second) + second["size"]))
+
+
+def align_bounds(source, target):
+    scale_x = target[2] / source[2]
+    scale_y = target[3] / source[3]
+    return scale_x, scale_y, target[0] - source[0] * scale_x, target[1] - source[1] * scale_y
+
+
+def refit_measurements(fit, old_source, source, old_target, target, bounds):
+    a, b, x, c, d, y = fit
+    sx, sy, dx, dy = align_bounds(bounds[old_source], bounds[source])
+    tx, ty, ox, oy = align_bounds(bounds[target], bounds[old_target])
+    return [sx * a * tx, sx * b * ty, sx * (a * ox + b * oy + x) + dx,
+            sy * c * tx, sy * d * ty, sy * (c * ox + d * oy + y) + dy]
+
+
+def extend_measurement_matches(registry, replacements, variants):
+    for profile, by_previous in replacements.items():
+        catalogue = registry[profile]
+        matches = {int(source): by_previous[target] for source, target in catalogue["matches"].items()}
+        matches.update(by_previous)
+        catalogue["matches"] = dict(sorted(
+            (variant, target) for source, target in matches.items()
+            for variant in variants.get(source, (source,))))
+        remaps = catalogue.get("remaps", {})
+        catalogue["remaps"] = dict(sorted(
+            (variant, list(dict.fromkeys(by_previous[target] for target in targets)))
+            for source, targets in remaps.items()
+            for variant in variants.get(int(source), (int(source),))))
+
+
+def extend_measurement_fits(registry, variants, bounds):
+    transforms = registry.setdefault("remapTransforms", {})
+    additional = {}
+    for source, targets in transforms.items():
+        old_source = int(source)
+        for target, fit in targets.items():
+            old_target = int(target)
+            for new_source in variants.get(old_source, (old_source,)):
+                for new_target in variants.get(old_target, (old_target,)):
+                    if new_source == new_target or (new_source, new_target) == (old_source, old_target):
+                        continue
+                    additional.setdefault(str(new_source), {})[str(new_target)] = refit_measurements(
+                        fit, old_source, new_source, old_target, new_target, bounds)
+    for source, targets in additional.items():
+        transforms.setdefault(source, {}).update(targets)
+
+
+def add_native_measurements(registry, packed_shapes, names, meshes, previous=None, previous_shapes=None):
+    replacements = {}
+    variants = {}
+    native_models = {}
+    legacy_ids = registry.setdefault("legacyNativeIds", {})
+    reserved = set(packed_shapes) | {int(key) for key in registry["aliases"]}
+    available = iter(editor for editor in range(30900, 31000) if editor not in reserved)
+    for profile in CATALOGUES:
+        catalogue = registry[profile]
+        replacements[profile] = by_previous = {}
+        if profile not in meshes:
+            by_previous.update({editor: editor for editor in catalogue["shapes"].values()})
+            continue
+        for key, old_editor in catalogue["shapes"].items():
+            native = int(key)
+            model = meshes[profile][native]
+            if same_measurements(model, packed_shapes[old_editor]):
+                by_previous[old_editor] = old_editor
+                native_models.setdefault(native, []).append((model, old_editor))
+                continue
+            editor = next((editor for data, editor in native_models.get(native, ()) if data == model), None)
+            if editor is None:
+                prior_id = (previous or {}).get(profile, {}).get("shapes", {}).get(str(native))
+                if prior_id not in packed_shapes and (previous_shapes or {}).get(prior_id) == model:
+                    editor = prior_id
+                    registry["aliases"].pop(editor, None)
+                else:
+                    editor = variant_id(profile, native)
+                    if editor in reserved:
+                        editor = next(available)
+                reserved.add(editor)
+                packed_shapes[editor] = model
+                native_models.setdefault(native, []).append((model, editor))
+                if old_editor >= FIRST_VARIANT_ID:
+                    name = names[str(old_editor)]["name"]
+                else:
+                    base_name = names.get(str(old_editor), {}).get("name", model["source"])
+                    label = "FM3/FM4/FH1" if meshes["FM4FH1"].get(native) == model else profile
+                    name = f"{base_name} ({label})"
+                names[str(editor)] = {"name": name}
+            catalogue["shapes"][key] = editor
+            by_previous[old_editor] = editor
+            variants.setdefault(old_editor, {old_editor}).add(editor)
+            if old_editor >= FIRST_VARIANT_ID:
+                legacy_ids[str(old_editor)] = native
+
+    if variants:
+        bounds = {key: model_bounds(model) for key, model in sorted(packed_shapes.items())}
+        registry["bounds"] = bounds
+        extend_measurement_matches(registry, replacements, variants)
+        extend_measurement_fits(registry, variants, bounds)
+
+
+def read_legacy_meshes(directory):
+    meshes = {profile: {int(key): value for key, value in read_json(
+        directory / f"{CATALOGUES[profile]}-meshes.json").items()} for profile in PREFIX}
+    horizon = directory / "FH1-meshes.json"
+    if horizon.exists() and {int(key): value for key, value in read_json(horizon).items()} != meshes["FM4FH1"]:
+        raise ValueError("FM4 and FH1 have different meshes in the supplied catalogues")
+    return meshes
+
+
 def encode_json(value, compact=True):
     return (json.dumps(value, ensure_ascii=False, allow_nan=False,
                        separators=(",", ":") if compact else None, indent=None if compact else 2)
@@ -152,6 +266,26 @@ def add_fitted_remaps(registry, shapes, fits):
     registry["remapTransforms"] = matrices
 
 
+def write_pack_assets(assets, pack, packed_shapes, names, registry):
+    pack["shapes"] = dict(sorted(packed_shapes.items()))
+    pack["shape_count"] = len(packed_shapes)
+    pack["shape_id_to_modelbin"] = {key: value["source"] for key, value in pack["shapes"].items()}
+    write_asset(assets / "shape_geometry.json.gz", gzip.compress(encode_json(pack), compresslevel=9, mtime=0))
+    write_asset(assets / "shape_names.json", encode_json(names, compact=False))
+    write_asset(assets / "shape_catalogues.json", encode_json(registry))
+
+
+def update_native_measurements(directory, assets):
+    pack = read_json(assets / "shape_geometry.json.gz")
+    names = read_json(assets / "shape_names.json")
+    registry = read_json(assets / "shape_catalogues.json")
+    packed_shapes = {int(key): value for key, value in pack["shapes"].items()}
+    previous_count = len(packed_shapes)
+    add_native_measurements(registry, packed_shapes, names, read_legacy_meshes(directory))
+    write_pack_assets(assets, pack, packed_shapes, names, registry)
+    print(f"Added {len(packed_shapes) - previous_count} native-measurement variants")
+
+
 def repack(directory, assets, fit_tool=None):
     pack_path = assets / "shape_geometry.json.gz"
     names_path = assets / "shape_names.json"
@@ -159,12 +293,11 @@ def repack(directory, assets, fit_tool=None):
     pack = read_json(pack_path)
     names = read_json(names_path)
     previous = read_json(registry_path) if registry_path.exists() else {}
-    base = {int(key): value for key, value in pack["shapes"].items() if int(key) < FIRST_VARIANT_ID}
+    previous_shapes = {int(key): value for key, value in pack["shapes"].items()}
+    base = {key: value for key, value in previous_shapes.items() if key < FIRST_VARIANT_ID}
     names = {key: value for key, value in names.items() if int(key) < FIRST_VARIANT_ID}
     meshes = {"XboxOnePc": base}
-    for profile in PREFIX:
-        meshes[profile] = {int(key): value for key, value in read_json(
-            directory / f"{CATALOGUES[profile]}-meshes.json").items()}
+    meshes.update(read_legacy_meshes(directory))
     comparisons = read_matches(directory, meshes)
     fm2_scale = base[SQUARE_ID]["size"][0] / meshes["FM2"][SQUARE_ID]["size"][0]
     shared_later = {native for native, model in meshes["FM3"].items()
@@ -213,20 +346,17 @@ def repack(directory, assets, fit_tool=None):
         registry[target] = {"shapes": ids,
                             "matches": {key: entry[-1] for key, entry in sorted(proposals.items())}}
 
-    pack["shapes"] = dict(sorted(packed_shapes.items()))
     if fit_tool is not None:
         with TemporaryDirectory(dir=directory) as staging:
             meshes_path = Path(staging) / "meshes.json"
             fits_path = Path(staging) / "fits.json"
-            meshes_path.write_bytes(encode_json(pack["shapes"]))
+            meshes_path.write_bytes(encode_json(packed_shapes))
             run([fit_tool.resolve(), meshes_path, fits_path], check=True)
             add_fitted_remaps(registry, packed_shapes, read_json(fits_path))
 
-    pack["shape_count"] = len(packed_shapes)
-    pack["shape_id_to_modelbin"] = {key: value["source"] for key, value in pack["shapes"].items()}
-    write_asset(pack_path, gzip.compress(encode_json(pack), compresslevel=9, mtime=0))
-    write_asset(names_path, encode_json(names, compact=False))
-    write_asset(registry_path, encode_json(registry))
+    add_native_measurements(registry, packed_shapes, names,
+                            {key: value for key, value in meshes.items() if key in PREFIX}, previous, previous_shapes)
+    write_pack_assets(assets, pack, packed_shapes, names, registry)
     print(f"Packed {len(packed_shapes) - len(base)} legacy variants; "
           + ", ".join(f"{key}: {len(value)} shapes" for key, value in catalogues.items()))
 
@@ -236,5 +366,10 @@ if __name__ == "__main__":
     parser.add_argument("mesh_comparison_dir", type=Path)
     parser.add_argument("--assets", type=Path, default=Path("assets/vector"))
     parser.add_argument("--fit-tool", type=Path, help="Path to the fls_fit_shape_remappings executable")
+    parser.add_argument("--update-native-measurements", action="store_true",
+                        help="Update existing catalogues from decoded Xbox 360 meshes")
     options = parser.parse_args()
-    repack(options.mesh_comparison_dir, options.assets, options.fit_tool)
+    if options.update_native_measurements:
+        update_native_measurements(options.mesh_comparison_dir, options.assets)
+    else:
+        repack(options.mesh_comparison_dir, options.assets, options.fit_tool)

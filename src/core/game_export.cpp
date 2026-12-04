@@ -427,6 +427,7 @@ Project nativeArtworkProject(const Project &project, const ExportProfile &profil
     if (artwork.root == nullptr) {
         return artwork;
     }
+    detail::reorientMotorsport2LiverySections(artwork);
     prepareNativeArtworkLayers(*artwork.root);
     auto &children = artwork.root->children;
     std::erase_if(children, [](const auto &child) { return isExtendedLiverySection(*child); });

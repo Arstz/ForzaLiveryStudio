@@ -18,13 +18,17 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 
 constexpr int kLeftSlot = 3;
+constexpr int kRightSlot = 4;
+constexpr int kWingSlot = 5;
 
 void require(bool condition, const QString &message) {
     if (!condition) {
@@ -355,12 +359,19 @@ void testGroups(const QString &root) {
     }
 }
 
-fls::Project expectedMotorsport2LiveryArtwork(const fls::Project &source) {
+fls::Project expectedMotorsport2Artwork(const fls::Project &source) {
     auto expected = source;
-    auto &left = static_cast<fls::scene::Group &>(*expected.root->children.at(kLeftSlot));
-    left.x = -left.x;
-    left.y = -left.y;
-    left.rotation += 180.0;
+    fls::prepareExportLayers(expected, fls::ExportGameVersion::Motorsport2, {});
+    if (expected.isLivery) {
+        for (const auto &child : expected.root->children) {
+            auto &section = static_cast<fls::scene::Group &>(*child);
+            if (section.liverySectionSlot == kWingSlot) {
+                section.x = -section.x;
+                section.y = -section.y;
+                section.rotation += 180.0;
+            }
+        }
+    }
 
     return expected;
 }
@@ -386,40 +397,157 @@ void testMotorsport2FlattenedPlacement() {
     const QByteArray before = fls::encodeProjectDocument(project);
     const QByteArray raw = fls::encodeGameLiveryPayload(project, fls::ExportGameVersion::Motorsport2);
     constexpr int firstShape = 10;
+    constexpr int leftShape = firstShape + (2 + 22) * kLeftSlot;
+    constexpr int rightShape = firstShape + (2 + 22) * kRightSlot;
     constexpr int lastShape = firstShape + (2 + 22) * (fls::kBodyLiverySectionCount - 1);
     require(raw.mid(firstShape, 8) == QByteArray::fromHex("0065405905600240")
+        && raw.mid(leftShape, 8) == raw.mid(firstShape, 8)
+        && raw.mid(rightShape, 8) == raw.mid(firstShape, 8)
         && raw.mid(lastShape, 8) == QByteArray::fromHex("0065c058faa0fdc0")
         && raw.mid(firstShape + 16, 2) == QByteArray::fromHex("028f")
         && raw.mid(lastShape + 16, 2) == QByteArray::fromHex("028f"),
         "FM2 normalized rotation, position and skew fields");
+    const auto decoded = fls::detail::readXbox360Livery(raw);
+    const auto &wireShape = std::get<fls::VinylShape>(decoded.sections.front().subtree.items.front().value);
+    constexpr double fm2SquareWidth = 216.0116119384765625;
+    constexpr double editorSquareWidth = 128.0;
+    require(std::abs(wireShape.scaleX * fm2SquareWidth - 0.25 * editorSquareWidth) < 0.001,
+        "FM2 square must preserve artwork size against the native mesh");
     require(fls::encodeProjectDocument(project) == before, "FM2 export changed the scene hierarchy");
     const auto imported = fls::importCLiveryData(raw, {}, "FM2 flattened placement");
-    compareArtwork(expectedMotorsport2LiveryArtwork(project), imported, "FM2 flattened placement");
+    const auto expected = expectedMotorsport2Artwork(project);
+    compareArtwork(expected, imported, "FM2 flattened placement");
+    auto legacyProject = project;
+    fls::prepareExportLayers(legacyProject, fls::ExportGameVersion::Motorsport2, {});
+    legacyProject.liverySource = raw;
+    auto &legacyLeft = static_cast<fls::scene::Group &>(*legacyProject.root->children[kLeftSlot]);
+    legacyLeft.x = -legacyLeft.x;
+    legacyLeft.y = -legacyLeft.y;
+    legacyLeft.rotation += 180.0;
+    QJsonObject legacyDocument = fls::projectToJson(legacyProject);
+    legacyDocument.insert(QStringLiteral("version"), 5);
+    const auto migrated = fls::projectFromJson(legacyDocument);
+    compareArtwork(expected, migrated, "FM2 legacy section orientation");
+    require(fls::encodeGameLiveryPayload(migrated, fls::ExportGameVersion::Motorsport2) == raw,
+        "reorienting a saved FM2 project must preserve its exported placement");
     for (const auto &section : imported.root->children) {
         const auto &group = static_cast<const fls::scene::Group &>(*section);
         require(group.children.size() == 1 && group.children.front()->kind() == fls::scene::LayerKind::Shape,
                 "FM2 did not flatten the section to a shape");
         const auto matrix = group.children.front()->worldMatrix();
-        const int direction = group.liverySectionSlot == kLeftSlot ? -1 : 1;
+        const double direction = group.liverySectionSlot == kWingSlot ? -1.0 : 1.0;
         require(std::abs(matrix.m[0][2] - direction * 43) < 0.016
             && std::abs(matrix.m[1][2] - direction * 18) < 0.016,
                 "FM2 changed the composed shape position");
     }
 }
 
+void testMotorsport2RightPlacement() {
+    using Game = fls::ExportGameVersion;
+    using Catalogue = fls::ShapeCatalogue;
+    const std::array models{
+        std::tuple{427, QStringLiteral("HON_S2000_03"), QByteArray::fromHex("077e4000fc00fe00")},
+        std::tuple{408, QStringLiteral("ACU_NSX_97"), QByteArray::fromHex("077ebffffc000200")},
+    };
+    for (const auto &[carId, model, expectedRight] : models) {
+        auto project = makeLivery(fls::kBodyLiverySectionCount);
+        project.carId = carId;
+        auto &section = static_cast<fls::scene::Group &>(*project.root->children[kRightSlot]);
+        auto &marker = static_cast<fls::scene::Shape &>(*section.children.front());
+        marker.setVectorShape(1918);
+        marker.transform = {32.0, 16.0, -0.75, 1.25, 90.0, 0.2};
+
+        const QByteArray raw = fls::encodeGameLiveryPayload(project, Game::Motorsport2);
+        constexpr int rightRecord = 10 + kRightSlot * (2 + 22);
+        require(raw.mid(rightRecord, expectedRight.size()) == expectedRight,
+                model + " FM2 wire rotation and pivot");
+        auto imported = fls::importCLiveryData(raw, {}, QStringLiteral("Livery - %1").arg(model));
+        require(imported.carId == carId, model + " FM2 filename model identification");
+        auto expected = project;
+        fls::prepareExportLayers(expected, Game::Motorsport2, {});
+        compareArtwork(expected, imported, model + " FM2 editor placement");
+        require(fls::encodeGameLiveryPayload(imported, Game::Motorsport2) == raw,
+                model + " FM2 native round trip");
+
+        auto unassigned = fls::importCLiveryData(raw, {}, QStringLiteral("Livery"));
+        require(unassigned.carId == 0 && fls::encodeGameLiveryPayload(unassigned, Game::Motorsport2) == raw,
+                "FM2 model-free record round trip");
+        unassigned.carId = carId;
+        QJsonObject legacy = fls::projectToJson(unassigned);
+        legacy.insert(QStringLiteral("version"), 6);
+        compareArtwork(imported, fls::projectFromJson(legacy), model + " FM2 project migration");
+        require(fls::detail::normalizeMotorsport2Sections(unassigned), model + " FM2 car assignment");
+        compareArtwork(imported, unassigned, model + " FM2 model assignment");
+
+        const auto fm3 = fls::importCLiveryData(fls::encodeGameLiveryPayload(imported, Game::Motorsport3),
+                                              {}, model, Catalogue::Motorsport3);
+        auto expectedFm3 = project;
+        fls::prepareExportLayers(expectedFm3, Game::Motorsport3, {});
+        compareArtwork(expectedFm3, fm3, model + " FM2 to FM3 orientation");
+    }
+}
+
+void testMotorsport2SectionProfiles() {
+    using Game = fls::ExportGameVersion;
+    constexpr int sectionCount = fls::kBodyLiverySectionCount;
+    const std::array models{
+        std::tuple{305, QStringLiteral("CHE_COBALT_05"),
+            std::array{"0200fc00", "fe000400", "04000200", "04000200", "fc00fe00", "fe000400"}},
+        std::tuple{451, QStringLiteral("OPE_SPEEDSTER_04"),
+            std::array{"04000200", "04000200", "fc00fe00", "fc00fe00", "04000200", "fe000400"}},
+        std::tuple{398, QStringLiteral("TOY_MR2GT_95"),
+            std::array{"04000200", "04000200", "04000200", "04000200", "fc00fe00", "0200fc00"}},
+    };
+    for (const auto &[carId, model, expectedPivots] : models) {
+        auto project = makeLivery(sectionCount);
+        project.carId = carId;
+        for (const auto &node : project.root->children) {
+            auto &section = static_cast<fls::scene::Group &>(*node);
+            auto &marker = static_cast<fls::scene::Shape &>(*section.children.front());
+            marker.setVectorShape(1918);
+            marker.transform = {32.0, 16.0, 0.75, 1.25, 90.0, 0.2};
+        }
+
+        const QByteArray raw = fls::encodeGameLiveryPayload(project, Game::Motorsport2);
+        for (int slot = 0; slot < sectionCount; ++slot) {
+            const int position = 10 + slot * (2 + 22);
+            require(raw.mid(position, 8) == QByteArray::fromHex("077e4000" + QByteArray(expectedPivots[slot])),
+                    model + QStringLiteral(" FM2 wire rotation and pivot in slot %1").arg(slot));
+        }
+
+        const auto imported = fls::importCLiveryData(raw, {}, model);
+        compareArtwork(project, imported, model + " FM2 section profiles");
+        require(fls::encodeGameLiveryPayload(imported, Game::Motorsport2) == raw, model + " FM2 native round trip");
+
+        auto old = fls::importCLiveryData(raw, {}, QStringLiteral("Livery"));
+        old.carId = carId;
+        old.root->takeAt(kRightSlot);
+        old.root->insert(kRightSlot, imported.root->children[kRightSlot]->clone());
+        auto document = fls::projectToJson(old);
+        document.insert(QStringLiteral("version"), 7);
+        const auto migrated = fls::projectFromJson(document);
+        compareArtwork(imported, migrated, model + " FM2 right-only project migration");
+        require(fls::encodeGameLiveryPayload(migrated, Game::Motorsport2) == raw, model + " FM2 migrated round trip");
+    }
+}
+
 void testShapeCatalogueRemapping(const QString &directory) {
     using Catalogue = fls::ShapeCatalogue;
     using Game = fls::ExportGameVersion;
-    constexpr quint16 fm2Hexagon = 30136;
-    constexpr quint16 fm2Tribal = 30833;
-    require(fls::catalogueShapeId(Catalogue::Motorsport2, 136) == fm2Hexagon
-        && fls::nativeShapeId(fm2Hexagon) == 136
+    constexpr quint16 legacyHexagon = 30136;
+    const quint16 fm2Hexagon = fls::catalogueShapeId(Catalogue::Motorsport2, 136);
+    const quint16 fm2Tribal = fls::catalogueShapeId(Catalogue::Motorsport2, 833);
+    require(fm2Hexagon != legacyHexagon && fm2Hexagon != 136
+        && fls::nativeShapeId(fm2Hexagon) == 136 && fls::nativeShapeId(legacyHexagon) == 136
         && fls::catalogueShapeId(Catalogue::XboxOnePc, 136) == 136,
         "FM2 shape variants must have distinct editor IDs and use native wire IDs");
     require(!fls::exportSupportsShape(136, Game::Motorsport2)
         && !fls::exportSupportsShape(fm2Hexagon, Game::Horizon6)
         && fls::exportSupportsShape(fm2Hexagon, Game::Motorsport2),
         "shape compatibility must use geometry as well as the wire ID");
+    require(fls::canonicalEditorShapeId(legacyHexagon) == legacyHexagon
+        && fls::exportSupportsShape(legacyHexagon, Game::Motorsport2),
+        "saved normalized FM2 geometry must keep its editor ID and export to the native variant");
 
     fls::Project source;
     for (const quint16 id : {quint16(101), fm2Hexagon, fm2Tribal}) {
@@ -486,6 +614,13 @@ void testCorrectedXbox360Frames() {
     require(xbox360ForzaLogo != 0 && xbox360ForzaLogo != 833
         && fls::catalogueShapeId(Catalogue::Motorsport4Horizon1, 833) == xbox360ForzaLogo,
         "identical legacy meshes must share a variant across catalogues");
+    constexpr quint16 defaultStreak = 427;
+    const quint16 xbox360Streak = fls::catalogueShapeId(Catalogue::Motorsport3, defaultStreak);
+    require(xbox360Streak != defaultStreak && fls::nativeShapeId(xbox360Streak) == defaultStreak
+        && fls::catalogueShapeId(Catalogue::Motorsport4Horizon1, defaultStreak) == xbox360Streak
+        && fls::exportSupportsShape(defaultStreak, Game::Motorsport3)
+        && fls::exportSupportsShape(xbox360Streak, Game::Horizon6),
+        "differently measured variants must share native meshes and preserve export compatibility");
 
     fls::Project oldProject;
     auto frame = makeShape(0);
@@ -498,14 +633,15 @@ void testCorrectedXbox360Frames() {
 }
 
 void testFittedShapeRemapping(const QString &directory) {
+    using Catalogue = fls::ShapeCatalogue;
     using Game = fls::ExportGameVersion;
     constexpr quint16 modern = 103;
-    constexpr quint16 fm2 = 30103;
+    const quint16 fm2 = fls::catalogueShapeId(Catalogue::Motorsport2, modern);
     const std::array<QPointF, 3> modernVertices{{
         {-64.00548, -55.43041}, {64.00554, -55.43041}, {0.00003, 55.43039},
     }};
     const std::array<QPointF, 3> fm2Vertices{{
-        {-63.82904, -63.82904}, {63.82904, -63.82904}, {0.29550, 63.82904},
+        {-107.71730, -107.71730}, {107.71730, -107.71730}, {0.49869, 107.71730},
     }};
     require(fls::suggestedExportShape(modern, Game::Motorsport2) == fm2
         && fls::suggestedExportShape(fm2, Game::Horizon6) == modern,
@@ -599,7 +735,7 @@ void testXbox360Assets(const QString &root) {
             "FM2 older project creator recovery");
     require(fm2Project.liveryPaint.defaultCarColorBgra() == livery.liveryPaint.defaultCarColorBgra(),
              "FM2 body paint");
-    compareArtwork(expectedMotorsport2LiveryArtwork(livery), fm2Project, "FM2 livery");
+    compareArtwork(expectedMotorsport2Artwork(livery), fm2Project, "FM2 livery");
 
     fls::Xbox360Credentials fm2Keys;
     fm2Keys.source = fls::Xbox360KeySource::BaseKeys;
@@ -634,7 +770,7 @@ void testXbox360Assets(const QString &root) {
     require(fm2Group.headerMetadata && fm2Group.headerMetadata->name == "VinylGroup"
         && fm2Group.headerMetadata->creatorName.isEmpty(), "FM2 group metadata");
     require(fm2Group.root->children.size() == 2, "FM2 flattens nested groups");
-    compareArtwork(group, fm2Group, "FM2 group");
+    compareArtwork(expectedMotorsport2Artwork(group), fm2Group, "FM2 group");
     const QByteArray groupBytes = readFile(QDir(root).filePath("VinylGroup.livgroup"));
     const QByteArray padded = groupBytes + QByteArray(1504, '\x01');
     compareArtwork(fm2Group, fls::importCGroupNestedData(padded, {}, "FM2 padded group"), "FM2 padded group");
@@ -647,6 +783,8 @@ void testXbox360Assets(const QString &root) {
     }
     require(rejected, "FM2 accepted a truncated shape record");
     testMotorsport2FlattenedPlacement();
+    testMotorsport2RightPlacement();
+    testMotorsport2SectionProfiles();
 
     for (const auto game : {Game::Motorsport3, Game::Motorsport4, Game::Horizon1}) {
         const QString code = fls::exportGameCode(game);
@@ -726,6 +864,20 @@ void testXbox360RasterDecals() {
     checkImport(Catalogue::Motorsport4Horizon1, {}, QStringLiteral("FM4FH1"));
 }
 
+QByteArray normalizedMotorsport2Payload(const QByteArray &raw, const QVector<fls::LiverySection> &sections) {
+    QByteArray normalized = raw;
+    for (const auto &section : sections) {
+        for (const auto &item : section.subtree.items) {
+            const qsizetype rotationOffset = std::get<fls::VinylShape>(item.value).absPos + sizeof(quint16);
+            if (qFromBigEndian<quint16>(raw.constData() + rotationOffset) == std::numeric_limits<quint16>::max()) {
+                qToBigEndian<quint16>(0, normalized.data() + rotationOffset);
+            }
+        }
+    }
+
+    return normalized;
+}
+
 void testXbox360Samples(const QString &root, const QString &output) {
     using Game = fls::ExportGameVersion;
     using Kind = fls::Xbox360FileKind;
@@ -765,22 +917,21 @@ void testXbox360Samples(const QString &root, const QString &output) {
         fls::exportXbox360Asset(storedProject, destination, game);
         const auto roundTrip = import(destination);
         if (motorsport2 && kind == Kind::Livery) {
-            compareArtwork(expectedMotorsport2LiveryArtwork(source), roundTrip, file.fileName());
-            require(fls::isLiveryAsset(bytes) && source.liveryPaint.game == "FM2" && source.carId == 0,
+            compareArtwork(source, roundTrip, file.fileName());
+            require(fls::isLiveryAsset(bytes) && source.liveryPaint.game == "FM2"
+                && source.carId == fls::detail::motorsport2CarIdForName(file.completeBaseName()),
                     file.fileName() + " FM2 livery identification");
             const auto payload = fls::parseLiveryAsset(bytes);
             const auto expected = fm2Counts.constFind(file.fileName());
             require(expected == fm2Counts.cend() || payload.sectionCounts == *expected,
                     file.fileName() + " FM2 section counts");
-            const qsizetype leftArtwork = payload.xbox360Sections[kLeftSlot].absPos + sizeof(quint16);
-            const int leftEnd = payload.xbox360Sections[kLeftSlot + 1].absPos;
-            require(source.liverySource.size() == roundTrip.liverySource.size()
-                && source.liverySource.left(leftArtwork) == roundTrip.liverySource.left(leftArtwork)
-                && source.liverySource.mid(leftEnd) == roundTrip.liverySource.mid(leftEnd),
-                file.fileName() + " FM2 payload outside Left artwork");
+            const auto roundTripPayload = fls::parseInflatedLiveryPayload(roundTrip.liverySource);
+            require(normalizedMotorsport2Payload(payload.raw, payload.xbox360Sections)
+                == normalizedMotorsport2Payload(roundTripPayload.raw, roundTripPayload.xbox360Sections),
+                file.fileName() + " FM2 payload round trip");
             require(storedProject.headerMetadata && storedProject.headerMetadata->name == file.completeBaseName()
                 && storedProject.headerMetadata->creatorName == payload.creatorName
-                && storedProject.carId == 0, file.fileName() + " FM2 project metadata round trip");
+                && storedProject.carId == source.carId, file.fileName() + " FM2 project metadata round trip");
         } else {
             compareArtwork(source, roundTrip, file.fileName());
             if (motorsport2) {

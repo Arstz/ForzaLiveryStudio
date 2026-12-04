@@ -15,6 +15,7 @@
 #include "part_radial_selector.h"
 #include "scene_view.h"
 #include "theme_manager.h"
+#include "xbox360_vinyl.h"
 #include "zip_extract.h"
 
 #include <QActionGroup>
@@ -111,6 +112,14 @@ private:
 
 bool transposedSection(int maskSlot) {
     return maskSlot == 5 || maskSlot == 6 || maskSlot == 7;
+}
+
+QTransform sectionPreviewOrientation(const fls::Project *project, int slot) {
+    if (project == nullptr) {
+        return {};
+    }
+
+    return toQTransform(fls::detail::liveryEditorOrientation(*project, slot));
 }
 
 QTransform sectionProjectionTransform(int slot) {
@@ -274,7 +283,8 @@ std::optional<ProjectedLiverySection> buildProjectedLiverySection(const fls::Pro
     const double originPixelY = projected.clipRect.y() + (originY - top) * scale;
     const double packedOriginX = (originPixelX - layout.textureSize.width() * 0.5) / scale;
     const double packedOriginY = (originPixelY - layout.textureSize.height() * 0.5) / scale;
-    const QTransform projectionTransform = sectionProjectionTransform(slot);
+    const QTransform projectionTransform = sectionPreviewOrientation(&project, slot)
+        * sectionProjectionTransform(slot);
     collectProjectedShapes(
         section, projectionTransform, packedOriginX, packedOriginY, *projected.project.root);
     if (projected.project.root->children.empty()) {
@@ -1910,7 +1920,9 @@ CarUnwrapOverlay CarPreviewWidget::unwrapOverlay(int liverySectionSlot) const {
     CarUnwrapOverlay overlay;
     if (liverySectionSlot >= 0) {
         const int maskSlot = kLiverySectionMaskSlots[liverySectionSlot];
-        overlay.sides[maskSlot] = carUnwrapOverlay_.sides[maskSlot];
+        const CarUnwrapSide &side = carUnwrapOverlay_.sides[maskSlot];
+        const QTransform orientation = sectionPreviewOrientation(project_, liverySectionSlot);
+        overlay.sides[maskSlot] = {orientation.map(side.path), orientation.map(side.wireframe)};
 
         return overlay;
     }
@@ -1939,7 +1951,9 @@ std::optional<QTransform> CarPreviewWidget::liverySectionToAtlasTransform(int li
         return std::nullopt;
     }
 
-    return sectionToCenteredAtlasTransform(side, maskSlot)
+    const QTransform orientation = sectionPreviewOrientation(project_, liverySectionSlot);
+
+    return orientation * sectionToCenteredAtlasTransform(side, maskSlot)
         * QTransform::fromTranslate(fls::kLiveryCanvasHalfWidth, fls::kLiveryCanvasHalfHeight);
 }
 

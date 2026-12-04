@@ -1393,6 +1393,13 @@ static QByteArray buildLiveryGyvlImpl(const Project &project, int sectionCount,
 
 QByteArray buildLiveryGyvl(const Project &project,
                           std::array<int, kLiverySectionCount> *outSectionCounts) {
+    if (detail::isMotorsport2Livery(project.liverySource)) {
+        Project artwork = project;
+        detail::reorientMotorsport2LiverySections(artwork);
+
+        return buildLiveryGyvlImpl(artwork, kLiverySectionCount, true, false, outSectionCounts);
+    }
+
     return buildLiveryGyvlImpl(project, kLiverySectionCount, true, false, outSectionCounts);
 }
 

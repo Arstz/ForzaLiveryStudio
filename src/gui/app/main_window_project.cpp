@@ -14,6 +14,7 @@
 #include "perf_utils.h"
 #include "property_panel.h"
 #include "shapes_browser_widget.h"
+#include "xbox360_vinyl.h"
 
 #include <QMessageBox>
 
@@ -29,7 +30,7 @@ using namespace mw_detail;
 namespace {
 
 constexpr int kSectionBarLabelSlots[fls::kLiverySideCount] = {
-    0, 1, 2, 4, 3, 5, 6, 7, 8, 10, 9,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 9,
 };
 
 } // namespace
@@ -591,11 +592,15 @@ void MainWindow::setTargetCarDialog() {
                 state_->project_.name, creatorName_, static_cast<quint32>(carId));
         }
     }
+    const bool hadTargetCar = state_->project_.carId != 0;
     metadata.carId = static_cast<quint32>(carId);
     state_->project_.carId = carId;
     state_->project_.liveryCarParts.reset();
     state_->project_.sourceHeader.clear();
     state_->project_.headerMetadata = std::move(metadata);
+    if (!hadTargetCar && fls::detail::normalizeMotorsport2Sections(state_->project_)) {
+        state_->noteProjectStructureChanged();
+    }
     state_->setModified(true);
     updateStatus();
     refreshHeaderMetadataWidget();

@@ -1,0 +1,368 @@
+[
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "247": "TOY_2000GT_69",
+      "249": "FER_250GTO_64",
+      "251": "MER_300SL_54",
+      "252": "FER_330P4_67",
+      "253": "FER_355GTS_94",
+      "254": "FER_360_99",
+      "255": "FER_512TR_91",
+      "257": "FER_575_02",
+      "258": "FER_612_05",
+      "260": "POR_CARRERARS_73",
+      "265": "POR_911TURBO_87",
+      "266": "POR_914_70",
+      "268": "POR_944TURBO_89",
+      "272": "TOY_SUPRAABFLUGS900_98",
+      "274": "HON_AEROGEARINTEGRA_00",
+      "276": "TOY_ALTEZZA_04",
+      "277": "TOY_CELICAAPR_03",
+      "280": "MAZ_AXELASPORT_05",
+      "281": "PLY_BARRACUDA_68",
+      "282": "VW_BEETLE_04",
+      "284": "TOY_MR2BORDER_95",
+      "285": "POR_BOXSTERS_03",
+      "286": "MER_C32AMG_04",
+      "289": "CHE_CAMAROSS_69",
+      "290": "CHE_CAMAROZ28_69",
+      "292": "POR_CARRERAGT_03",
+      "294": "KOE_CC8_02",
+      "297": "FER_360CHALLENGE_03",
+      "301": "HON_CIVICSI_99",
+      "303": "MER_CLK55AMG_03",
+      "306": "SHE_COBRA427_65",
+      "307": "BEN_CONTINENTAL_04",
+      "308": "MIN_COOPERS_03",
+      "310": "CHE_CORVETTEGRANDSPORT_96",
+      "313": "CHE_CORVETTEZ06_06",
+      "314": "CHE_CORVETTEZ06_02",
+      "315": "CHE_CORVETTEZR1_70",
+      "317": "MAS_GRANSPORT_06",
+      "320": "HON_CRXSI_91",
+      "321": "CAD_CTSV_04",
+      "322": "AST_DB9_05",
+      "324": "LAM_DIABLOGTR_99",
+      "325": "LAM_DIABLOSV_97",
+      "326": "FER_DINO246_69",
+      "328": "MIT_ECLIPSEGT_06",
+      "331": "LOT_ELISE111S_05",
+      "332": "LOT_ELISE135R_03",
+      "333": "FER_ENZO_02",
+      "334": "PAN_ESPERANTE_05",
+      "336": "JAG_ETYPE_61",
+      "338": "MCL_F1GT_97",
+      "339": "FER_355CHALLENGE_98",
+      "341": "FER_F430_04",
+      "343": "NIS_FAIRLADY432Z_69",
+      "347": "LEX_IS300FOOSE_03",
+      "348": "FOR_GT_05",
+      "351": "LAM_GALLARDO_05",
+      "353": "VW_GOLFGTI16VMK2_92",
+      "354": "VW_GOLFR32_03",
+      "355": "FOR_GT40_66",
+      "358": "FER_GTO_84",
+      "359": "PON_GTO_68",
+      "367": "MAZ_RX7INGS_95",
+      "372": "LEX_IS300_03",
+      "373": "LEX_IS350_06",
+      "377": "MIT_LANCEREVOVIIIGSR_04",
+      "378": "MIT_LANCEREVOVIIIMR_04",
+      "380": "SEA_LEONCUPRAR_03",
+      "381": "CHE_CORVETTELINGENFELTER_02",
+      "392": "CHR_ME412_05",
+      "395": "NIS_SKYLINEMINESR34_02",
+      "399": "TOY_MRS_02",
+      "400": "HON_CIVICMUGEN_04",
+      "403": "LAM_MURCIELAGO_05",
+      "404": "FOR_MUSTANGBOSS429_70",
+      "411": "HON_NSXR_05",
+      "417": "BUI_REGALGNX_87",
+      "418": "ACU_RLASPEC_06",
+      "419": "AUD_RS4_06",
+      "424": "MAZ_RX7_97",
+      "428": "AUD_S4_04",
+      "432": "SAL_S7_04",
+      "433": "TVR_SAGARIS_05",
+      "436": "LEX_SC430_02",
+      "437": "SHE_SERIES1_99",
+      "438": "FOR_MUSTANGGT500KR_68",
+      "447": "MER_SLR_05",
+      "453": "REN_CLIO_03",
+      "454": "LOT_EXIGE240_05",
+      "455": "TOY_SPRINTER_85",
+      "458": "LAN_STRATOS_74",
+      "462": "EAG_TALON_98",
+      "463": "SCI_TC_05",
+      "465": "NIS_SKYLINER34TOMMYKAIRA_02",
+      "467": "TOY_MRSTOMSW123_02",
+      "468": "TOY_SOARERTOMSZ382_02",
+      "476": "TVR_TUSCANR_01",
+      "479": "AST_VANQUISH_01",
+      "483": "DOD_VIPERGTSACR_99",
+      "484": "DOD_VIPERSRT10_03",
+      "490": "JAG_XK_07",
+      "513": "DOD_CHARGERRT_69",
+      "553": "SEA_5_CUPRAGT_05",
+      "565": "BMW_M3GTR_05",
+      "567": "NIS_R390_98",
+      "580": "LOT_EXIGEESPIONAGE_05",
+      "581": "NIS_FAIRLADY432R_69",
+      "589": "MIT_LANCEREVOIXGT_06",
+      "590": "SAL_11_S7R_02",
+      "599": "TOY_SUPRAFORZASE_92"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [0, 1, -1, 0]}
+    },
+    "cars": {
+      "248": "PEU_206RC_04",
+      "261": "POR_911GT2_95",
+      "264": "POR_997TURBO_07",
+      "267": "SAA_93AERO_02",
+      "269": "POR_959_86",
+      "271": "MAZ_RX7_ABFLUG_95",
+      "278": "VAU_ASTRAVXR_06",
+      "283": "VW_BORAVR6_03",
+      "287": "CHE_CAMARO35THANNIVERSARY_02",
+      "288": "CHE_CAMAROSS_02",
+      "293": "POR_CAYMANS_06",
+      "295": "TOY_CELICASSI_03",
+      "298": "DOD_CHARGERSRT8_06",
+      "300": "HON_CIVICVTI_94",
+      "302": "HON_CIVICR_04",
+      "309": "VW_CORRADO_95",
+      "319": "HON_CRXDELSOL_95",
+      "323": "LAN_DELTA_92",
+      "327": "MIT_ECLIPSEGSX_95",
+      "335": "LOT_ESPRIT_02",
+      "337": "LOT_EXIGE_05",
+      "340": "FER_F40_87",
+      "342": "FER_F50_95",
+      "344": "NIS_FAIRLADYZ_03",
+      "345": "NIS_FAIRLADYZVSTWINTURBO_94",
+      "349": "MIT_FTO_98",
+      "352": "VW_GOLFGTI_06",
+      "356": "PON_GTO_04",
+      "357": "MIT_GTO_97",
+      "360": "DOD_VIPERHENNESSEY_00",
+      "363": "SUB_IMPREZA22B_98",
+      "364": "SUB_WRXSTI_04",
+      "365": "SUB_WRXSTI_05",
+      "368": "ACU_INTEGRAR_01",
+      "369": "HON_INTEGRAR_02",
+      "371": "SAT_ION_06",
+      "375": "MIT_LANCEREVOVIGSR_99",
+      "376": "MIT_LANCEREVOVITME_00",
+      "382": "BMW_E36M3_97",
+      "383": "BMW_E46M3_05",
+      "388": "MAZ_FAMILIAMAZDASPEED_01",
+      "389": "MAZ_ROADSTERMAZDASPEED_01",
+      "393": "MIT_LANCEREVOVIMINES_95",
+      "394": "NIS_SKYLINEMINESR32_95",
+      "401": "HON_INTEGRAMUGEN_02",
+      "405": "FOR_MUSTANGCOBRAR_00",
+      "406": "FOR_MUSTANGGT_05",
+      "407": "ACU_NSX_05",
+      "414": "CHR_PTCRUISER_04",
+      "416": "MAZ_RX7_REAMEMIYA_95",
+      "420": "AUD_RS6_03",
+      "422": "ACU_RSXTYPES_02",
+      "423": "MAZ_RX7_90",
+      "425": "MAZ_RX7SPIRITR_02",
+      "426": "MAZ_RX8MAZDASPEED_04",
+      "427": "HON_S2000_03",
+      "429": "AUD_S4_00",
+      "434": "FOR_MUSTANGSALEENS281_00",
+      "440": "NIS_SILVIAKS_98",
+      "441": "NIS_SILVIASPECR_00",
+      "443": "NIS_SKYLINE350GT_03",
+      "444": "NIS_SKYLINEGTR_95",
+      "448": "TOY_SOARER430_02",
+      "456": "DOD_SRT4_03",
+      "457": "DOD_STEALTHTURBO_96",
+      "460": "TOY_SUPRA20GT_92",
+      "461": "TOY_SUPRARZ_98",
+      "464": "SUB_IMPREZATOMMYKAIRAM20B_98",
+      "466": "TOY_MR2TOMST020_95",
+      "469": "AUD_TT_04",
+      "477": "TVR_TUSCANS_01",
+      "478": "HYU_TUSCANIELISA_03",
+      "480": "TOY_SUPRAVEILSIDE03_98",
+      "481": "TOY_SUPRAVEILSIDE99_98",
+      "482": "DOD_VIPERCC_03",
+      "485": "ACU_INTEGRAVIS_00",
+      "486": "TOY_MR2VIS_95",
+      "488": "HON_CIVICWINGSWEST_04",
+      "492": "PAG_ZONDAC12_99",
+      "501": "MCL_43_MCLARENF1GTR_97",
+      "568": "MER_CLKGTR_98",
+      "569": "HON_NSXRGT_05",
+      "572": "AUD_AWESILVERBULLETS4_00",
+      "586": "SUB_S204_06",
+      "592": "NIS_FAIRLADYZPOE_03",
+      "614": "PEU_207RC_DLC1",
+      "615": "PEU_207RCUP_DLC1",
+      "616": "FOR_FOCUSST_DLC1",
+      "617": "FOR_SHELBYGT500_DLC1"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [1, 0, 0, 1]}
+    },
+    "cars": {
+      "262": "POR_996GT3_03",
+      "263": "POR_997GT3_07",
+      "316": "LAM_COUNTACH_88",
+      "350": "INF_G35COUPE_03",
+      "370": "HON_INTEGRAR_00",
+      "391": "MAS_MC12_04",
+      "397": "VAU_MONAROVXR_05",
+      "439": "NIS_SILVIAK_92",
+      "446": "NIS_SKYLINEGTRNUR_02"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, 1], "artwork": [-1, 0, 0, 1], "scale": [-1, 1]}
+    },
+    "cars": {
+      "296": "TVR_CERBERA_98",
+      "311": "CHE_CORVETTEGULDSTRAND_03",
+      "312": "CHE_CORVETTESTINGRAY_67",
+      "330": "LOT_ELANSPRINT_72",
+      "430": "VOL_S60R_04",
+      "472": "HON_DOLUCKNSX_92"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "291": "LOT_CARLTON_89",
+      "329": "MIT_ECLIPSEGTS_03",
+      "413": "HON_PRELUDESIR_00",
+      "445": "NIS_SKYLINEGTRVSPECII_02"
+    }
+  },
+  {
+    "sections": {
+      "Front": {"pivot": [0, 1, -1, 0]},
+      "Back": {"pivot": [0, 1, -1, 0]},
+      "Right": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "379": "SUB_LEGACYB4GT_05",
+      "449": "PON_SOLSTICE_06"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [0, -1, 1, 0]}
+    },
+    "cars": {
+      "398": "TOY_MR2GT_95",
+      "489": "JAG_XJ220_93"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, 1], "artwork": [-1, 0, 0, 1], "scale": [-1, 1]},
+      "Wing": {"pivot": [0, 1, -1, 0]}
+    },
+    "cars": {
+      "346": "FOR_FOCUSSVT_03",
+      "412": "HON_NSXR_92"
+    }
+  },
+  {
+    "sections": {
+      "Top": {"pivot": [-1, 0, 0, -1]},
+      "Left": {"pivot": [-1, 0, 0, -1]},
+      "Right": {"pivot": [1, 0, 0, 1]},
+      "Wing": {"pivot": [0, 1, -1, 0]}
+    },
+    "cars": {
+      "451": "OPE_SPEEDSTER_04",
+      "487": "VAU_VX220_04"
+    }
+  },
+  {
+    "sections": {
+      "Back": {"pivot": [-1, 0, 0, -1]},
+      "Right": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "452": "PRO_SPIRRA_06"
+    }
+  },
+  {
+    "sections": {
+      "Front": {"pivot": [0, -1, 1, 0]},
+      "Back": {"pivot": [0, 1, -1, 0]},
+      "Right": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "299": "CHE_CHEVELLE_70"
+    }
+  },
+  {
+    "sections": {
+      "Front": {"pivot": [0, -1, 1, 0]},
+      "Back": {"pivot": [0, 1, -1, 0]},
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [0, 1, -1, 0]}
+    },
+    "cars": {
+      "305": "CHE_COBALT_05"
+    }
+  },
+  {
+    "sections": {
+      "Front": {"pivot": [0, -1, 1, 0]},
+      "Right": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "435": "FOR_MUSTANGSALEENS281_06"
+    }
+  },
+  {
+    "sections": {
+      "Front": {"pivot": [0, -1, 1, 0]},
+      "Right": {"pivot": [-1, 0, 0, -1]},
+      "Wing": {"pivot": [-1, 0, 0, -1]}
+    },
+    "cars": {
+      "318": "CHR_CROSSFIRE_06"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, 1], "artwork": [-1, 0, 0, 1], "scale": [-1, 1]},
+      "Wing": {"pivot": [0, -1, 1, 0]}
+    },
+    "cars": {
+      "408": "ACU_NSX_97"
+    }
+  },
+  {
+    "sections": {
+      "Right": {"pivot": [-1, 0, 0, 1], "artwork": [1, 0, 0, -1], "scale": [1, -1]},
+      "Wing": {"pivot": [1, 0, 0, 1]}
+    },
+    "cars": {
+      "471": "FOR_FOCUSSPORTSVT_03"
+    }
+  }
+]

@@ -33,6 +33,11 @@ VinylShapePlacement vinylShapePlacement(
     const scene::Shape &shape, const std::optional<Matrix3> &worldAdjustment) {
     const Matrix3 worldMatrix = worldAdjustment
         ? multiply(*worldAdjustment, shape.worldMatrix()) : shape.worldMatrix();
+
+    return vinylShapePlacementFromWorldMatrix(shape, worldMatrix);
+}
+
+VinylShapePlacement vinylShapePlacementFromWorldMatrix(const scene::Shape &shape, const Matrix3 &worldMatrix) {
     const scene::Transform2D world = decomposeTransform2D(worldMatrix);
     VinylShapePlacement out;
     out.color = shape.color;

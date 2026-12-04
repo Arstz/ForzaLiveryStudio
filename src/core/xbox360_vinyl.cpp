@@ -7,6 +7,13 @@
 #include "matrix_math.h"
 #include "vinyl_encoding.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QtEndian>
 #include <zlib.h>
 
@@ -39,9 +46,14 @@ constexpr int kPaintColorOffset = 3;
 constexpr int kSectionLimit = 1000;
 constexpr int kSpoilerLimit = 100;
 constexpr int kLeftSlot = 3;
+constexpr int kRightSlot = 4;
 constexpr int kSpoilerSlot = kBodyLiverySectionCount - 1;
+constexpr std::array<const char *, kBodyLiverySectionCount> kMotorsport2SectionNames{
+    "Front", "Back", "Top", "Left", "Right", "Wing",
+};
 constexpr int kProfileIdSize = 8;
 constexpr int kGroupMaskFlag = 64;
+constexpr Matrix3 kHalfTurn = {{{-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}}};
 constexpr quint16 kDecalFlag = 32768;
 constexpr char kMotorsport2LiveryMagic[] = "lvry";
 constexpr quint32 kMotorsport2Version = 7;
@@ -66,6 +78,111 @@ constexpr double kMotorsport2SkewStep = 25.0 / std::numeric_limits<qint16>::max(
 
 enum class ChildBlockKind { Group, Section };
 enum class VinylFormat { Motorsport2, Counted };
+
+struct Motorsport2PlacementFrame {
+    Matrix3 pivot;
+    Matrix3 artwork;
+    Matrix3 scale;
+
+    Matrix3 map(const Matrix3 &placement) const {
+        const Matrix3 position = multiply(pivot, placement);
+        Matrix3 result = multiply(artwork, multiply(placement, scale));
+        result.m[0][2] = position.m[0][2];
+        result.m[1][2] = position.m[1][2];
+
+        return result;
+    }
+
+    Motorsport2PlacementFrame inverted() const {
+        return {invertAffine(pivot), invertAffine(artwork), invertAffine(scale)};
+    }
+};
+
+using Motorsport2SectionFrames = std::array<std::optional<Motorsport2PlacementFrame>, kBodyLiverySectionCount>;
+
+struct Motorsport2LiveryFrames {
+    QHash<int, Motorsport2SectionFrames> cars;
+    QHash<QString, int> carIds;
+};
+
+Matrix3 readFrameBasis(const QJsonValue &value) {
+    const QJsonArray basis = value.toArray();
+    if (basis.size() != 4) return {};
+
+    return affine(basis.at(0).toInt(), basis.at(1).toInt(), 0.0,
+                  basis.at(2).toInt(), basis.at(3).toInt(), 0.0);
+}
+
+Matrix3 readFrameScale(const QJsonValue &value) {
+    const QJsonArray scale = value.toArray();
+    if (scale.size() != 2) return {};
+
+    return affine(scale.at(0).toInt(1), 0.0, 0.0, 0.0, scale.at(1).toInt(1), 0.0);
+}
+
+const Motorsport2LiveryFrames &motorsport2LiveryFrames() {
+    static const auto frames = [] {
+        const QString asset = QStringLiteral("assets/cars/fm2_livery_frames.json");
+        QFile file;
+        for (const QString &directory : {QCoreApplication::applicationDirPath(), QDir::currentPath()}) {
+            file.setFileName(QDir(directory).filePath(asset));
+            if (file.open(QIODevice::ReadOnly)) break;
+        }
+        Motorsport2LiveryFrames result;
+        if (!file.isOpen()) return result;
+
+        const QJsonArray profiles = QJsonDocument::fromJson(file.readAll()).array();
+        for (const QJsonValue &profile : profiles) {
+            const QJsonObject frame = profile.toObject();
+            const QJsonObject sections = frame.value(QStringLiteral("sections")).toObject();
+            const QJsonObject cars = frame.value(QStringLiteral("cars")).toObject();
+            Motorsport2SectionFrames placements;
+            for (int slot = 0; slot < kBodyLiverySectionCount; ++slot) {
+                const QJsonValue value = sections.value(QLatin1String(kMotorsport2SectionNames[slot]));
+                if (!value.isObject()) continue;
+
+                const QJsonObject placement = value.toObject();
+                placements[slot] = Motorsport2PlacementFrame{
+                    readFrameBasis(placement.value(QStringLiteral("pivot"))),
+                    readFrameBasis(placement.value(QStringLiteral("artwork"))),
+                    readFrameScale(placement.value(QStringLiteral("scale"))),
+                };
+            }
+            for (auto car = cars.constBegin(); car != cars.constEnd(); ++car) {
+                const int id = car.key().toInt();
+                result.cars.insert(id, placements);
+                result.carIds.insert(car.value().toString(), id);
+            }
+        }
+
+        return result;
+    }();
+
+    return frames;
+}
+
+const Motorsport2SectionFrames &motorsport2SectionsForCar(int carId) {
+    static const Motorsport2SectionFrames empty{};
+    const auto &cars = motorsport2LiveryFrames().cars;
+    const auto frames = cars.constFind(carId);
+
+    return frames == cars.cend() ? empty : frames.value();
+}
+
+void mapMotorsport2Artwork(scene::Group &group, const Motorsport2PlacementFrame &frame) {
+    const Matrix3 inverseParent = invertAffine(group.worldMatrix());
+    for (const auto &layer : group.children) {
+        if (layer->kind() == scene::LayerKind::Group) {
+            mapMotorsport2Artwork(static_cast<scene::Group &>(*layer), frame);
+            continue;
+        }
+        const Matrix3 world = frame.map(layer->worldMatrix());
+        layer->transform = decomposeTransform2D(multiply(inverseParent, world));
+        if (auto *shape = dynamic_cast<scene::Shape *>(layer.get()); shape && shape->hasSourceTransform) {
+            shape->sourceTransform = decomposeTransform2D(frame.map(shape->sourceTransform.matrix()));
+        }
+    }
+}
 
 BinaryCursor vinylCursor(const QByteArray &bytes) {
     return BinaryCursor(bytes, "truncated Xbox 360 vinyl data", ByteOrder::BigEndian);
@@ -297,9 +414,7 @@ quint16 quantizeMotorsport2Rotation(VinylShapePlacement &placement) {
     return encoded;
 }
 
-void appendShape(QByteArray &bytes, const scene::Shape &shape, const Matrix3 &adjustment,
-                  VinylFormat format) {
-    VinylShapePlacement placement = vinylShapePlacement(shape, adjustment);
+void appendShape(QByteArray &bytes, VinylShapePlacement placement, VinylFormat format) {
     if (placement.shapeId == 0) {
         throw std::runtime_error("an artwork layer has no Xbox 360 vinyl ID");
     }
@@ -332,17 +447,19 @@ struct EncodedChildren {
     int shapes = 0;
 };
 
-void appendMotorsport2Artwork(EncodedChildren &encoded, const scene::Group *group, const Matrix3 &adjustment) {
+void appendMotorsport2Artwork(EncodedChildren &encoded, const scene::Group *group,
+                              const Motorsport2PlacementFrame &frame) {
     if (!group || !group->visible || (group->flags & kGroupMaskFlag) != 0) return;
 
     for (const auto &child : group->children) {
         if (!child->visible) continue;
         if (child->kind() == scene::LayerKind::Group) {
-            appendMotorsport2Artwork(encoded, static_cast<const scene::Group *>(child.get()), adjustment);
+            appendMotorsport2Artwork(encoded, static_cast<const scene::Group *>(child.get()), frame);
         } else if (child->kind() == scene::LayerKind::Shape) {
             const auto &shape = static_cast<const scene::Shape &>(*child);
             if (shape.mask) continue;
-            appendShape(encoded.bytes, shape, adjustment, VinylFormat::Motorsport2);
+            const Matrix3 placement = frame.map(shape.worldMatrix());
+            appendShape(encoded.bytes, vinylShapePlacementFromWorldMatrix(shape, placement), VinylFormat::Motorsport2);
             ++encoded.shapes;
         }
     }
@@ -377,7 +494,7 @@ EncodedChildren encodeChildren(const scene::Group *group, const Matrix3 &adjustm
                 if (shape.mask) {
                     continue;
                 }
-                appendShape(body, shape, adjustment, VinylFormat::Counted);
+                appendShape(body, vinylShapePlacement(shape, adjustment), VinylFormat::Counted);
                 ++encoded.shapes;
             } else {
                 continue;
@@ -503,6 +620,7 @@ QByteArray encodeMotorsport2Livery(const Project &project, const QByteArray &cre
     QByteArray sourcePaint;
     QByteArray footer;
     const auto sections = liverySectionGroups(project);
+    const auto &placements = motorsport2SectionsForCar(project.carId);
 
     if (isMotorsport2Livery(project.liverySource)) {
         const QByteArray &source = project.liverySource;
@@ -519,12 +637,13 @@ QByteArray encodeMotorsport2Livery(const Project &project, const QByteArray &cre
     appendBeU32(payload, kMotorsport2Version);
     for (int slot = 0; slot < kBodyLiverySectionCount; ++slot) {
         EncodedChildren section;
-        Matrix3 adjustment = invertAffine(liverySectionCanvasTransform(slot));
+        const Matrix3 canvas = multiply(liveryEditorOrientation(project, slot), liverySectionCanvasTransform(slot));
+        const Matrix3 adjustment = invertAffine(canvas);
 
-        if (slot == kLeftSlot) {
-            adjustment = multiply(adjustment, affine(-1.0, 0.0, 0.0, 0.0, -1.0, 0.0));
-        }
-        appendMotorsport2Artwork(section, sections[slot], adjustment);
+        const Motorsport2PlacementFrame frame = placements[slot]
+            ? placements[slot]->inverted()
+            : Motorsport2PlacementFrame{adjustment, adjustment, {}};
+        appendMotorsport2Artwork(section, sections[slot], frame);
         validateSectionCount(slot, section.shapes, VinylFormat::Motorsport2);
         appendBeU16(payload, static_cast<quint16>(section.shapes));
         payload.append(section.bytes);
@@ -558,7 +677,7 @@ QByteArray encodeMotorsport2Group(const Project &project) {
         appendPlacement(payload);
     }
     EncodedChildren artwork;
-    appendMotorsport2Artwork(artwork, project.root.get(), adjustment);
+    appendMotorsport2Artwork(artwork, project.root.get(), {adjustment, adjustment, {}});
     qToBigEndian(static_cast<quint32>(artwork.shapes), payload.data() + kMotorsport2GroupCountOffset);
     payload.append(artwork.bytes);
     payload.append(QByteArray(kMotorsport2GroupFooterSize, '\0'));
@@ -602,8 +721,8 @@ QByteArray encodeLivery(const Project &project, const QByteArray &creator) {
                     sourceSections[slot].absPos - kSectionBoundarySize, kSectionBoundarySize));
             }
         }
-        const auto section = encodeChildren(sections[slot], invertAffine(liverySectionCanvasTransform(slot)),
-                                             ChildBlockKind::Section);
+        const Matrix3 canvas = multiply(liveryEditorOrientation(project, slot), liverySectionCanvasTransform(slot));
+        const auto section = encodeChildren(sections[slot], invertAffine(canvas), ChildBlockKind::Section);
         validateSectionCount(slot, section.shapes, VinylFormat::Counted);
         artwork.append(section.bytes);
         appendBeU32(counters, section.shapes);
@@ -639,6 +758,70 @@ bool isMotorsport2Group(const QByteArray &bytes) {
 
 bool isXbox360LiveryPayload(const QByteArray &bytes) {
     return bytes.startsWith(kXbox360LiveryMagic) || isMotorsport2Livery(bytes);
+}
+
+int motorsport2CarIdForName(const QString &name) {
+    static const QRegularExpression delimiter(QStringLiteral("[^\\p{L}\\p{N}_]+"));
+    const auto &carIds = motorsport2LiveryFrames().carIds;
+    int matched = 0;
+    for (const QString &part : name.toUpper().split(delimiter, Qt::SkipEmptyParts)) {
+        const int id = carIds.value(part);
+        if (id == 0) continue;
+        if (matched != 0 && matched != id) return 0;
+        matched = id;
+    }
+
+    return matched;
+}
+
+bool normalizeMotorsport2Sections(Project &project, bool rightAlreadyNormalized) {
+    if (!project.isLivery || !project.root || !isMotorsport2Livery(project.liverySource)) return false;
+
+    const auto &placements = motorsport2SectionsForCar(project.carId);
+    bool changed = false;
+    for (const auto &child : project.root->children) {
+        auto *section = dynamic_cast<scene::Group *>(child.get());
+        if (!section || !section->isLiverySection) continue;
+
+        const int slot = section->liverySectionSlot;
+        if (slot < 0 || slot >= kBodyLiverySectionCount || (slot == kRightSlot && rightAlreadyNormalized)) continue;
+
+        if (const auto &frame = placements[slot]) {
+            mapMotorsport2Artwork(*section, *frame);
+            changed = true;
+        }
+    }
+
+    return changed;
+}
+
+Matrix3 liveryEditorOrientation(const Project &project, int slot) {
+    const bool nativeSpoiler = slot == kSpoilerSlot && isMotorsport2Livery(project.liverySource)
+        && !motorsport2SectionsForCar(project.carId)[kSpoilerSlot];
+
+    return nativeSpoiler ? kHalfTurn : Matrix3{};
+}
+
+void reorientMotorsport2LiverySections(Project &project, Motorsport2SectionOrientation orientation) {
+    if (!project.isLivery || !project.root || !isMotorsport2Livery(project.liverySource)) return;
+
+    const bool legacy = orientation == Motorsport2SectionOrientation::Legacy;
+    const bool nativeSpoiler = !motorsport2SectionsForCar(project.carId)[kSpoilerSlot];
+    for (const auto &child : project.root->children) {
+        if (child->kind() != scene::LayerKind::Group) continue;
+
+        auto &section = static_cast<scene::Group &>(*child);
+        const int slot = section.liverySectionSlot;
+        const bool needsHalfTurn = (slot == kSpoilerSlot && (legacy || nativeSpoiler))
+            || (slot == kLeftSlot && legacy);
+        if (!section.isLiverySection || !needsHalfTurn) continue;
+
+        const Matrix3 parent = section.worldMatrix();
+        const Matrix3 adjustment = multiply(invertAffine(parent), multiply(kHalfTurn, parent));
+        for (const auto &layer : section.children) {
+            layer->transform = decomposeTransform2D(multiply(adjustment, layer->transform.matrix()));
+        }
+    }
 }
 
 QString motorsport2CreatorName(const QByteArray &bytes) {

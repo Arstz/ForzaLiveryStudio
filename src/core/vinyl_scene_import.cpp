@@ -193,7 +193,8 @@ void VinylSceneImporter::appendItems(scene::Group &destination, const QVector<Vi
 }
 
 void VinylSceneImporter::appendSectionItems(scene::Group &destination, const LiverySection &section) {
-    const Matrix3 canvasMatrix = liverySectionCanvasTransform(section.slot);
+    const Matrix3 canvasMatrix = dialect_ == VinylSceneDialect::Xbox360 && catalogue_ == ShapeCatalogue::Motorsport2
+        ? Matrix3{} : liverySectionCanvasTransform(section.slot);
     Matrix3 sectionMatrix = vinylGroupMatrix(section.subtree);
     if (dialect_ == VinylSceneDialect::Xbox360) {
         appendItems(destination, section.subtree.items, 0, multiply(canvasMatrix, sectionMatrix), false);

@@ -427,6 +427,17 @@ void applyMotorsport2Metadata(Project &project, const QString &creatorName = {})
     }
 }
 
+void resolveMotorsport2Car(Project &project, const QString &sourceName) {
+    if (project.carId != 0) return;
+
+    const quint32 headerCar = project.headerMetadata ? project.headerMetadata->carId : 0;
+    project.carId = headerCar > 0 && headerCar <= std::numeric_limits<int>::max()
+        ? static_cast<int>(headerCar) : detail::motorsport2CarIdForName(sourceName);
+    if (project.headerMetadata && project.carId != 0) {
+        project.headerMetadata->carId = static_cast<quint32>(project.carId);
+    }
+}
+
 Project newImportProject(const QString &name, const QByteArray &payload,
                          const QByteArray &header) {
     Project project;
@@ -705,8 +716,10 @@ static Project importCLiveryDecoded(const LiveryPayload &livery, Project project
     project.carId = livery.carId;
     project.liverySource = livery.raw;
     project.liveryPaint = livery.paint;
+    const QString sourceName = project.name;
     applyImportedHeaderMetadata(project);
     if (detail::isMotorsport2Livery(livery.raw)) {
+        resolveMotorsport2Car(project, sourceName);
         applyMotorsport2Metadata(project, livery.creatorName);
         catalogue = ShapeCatalogue::Motorsport2;
     } else if (!livery.xbox360Sections.isEmpty()) {
@@ -724,6 +737,8 @@ static Project importCLiveryDecoded(const LiveryPayload &livery, Project project
         : livery.xbox360Sections.isEmpty() ? detail::VinylSceneDialect::Horizon
                                           : detail::VinylSceneDialect::Xbox360;
     detail::appendLiverySectionsToScene(project, sections, dialect, catalogue);
+    detail::normalizeMotorsport2Sections(project);
+
     return project;
 }
 
@@ -751,6 +766,9 @@ Project importCLiveryData(const QByteArray &wrapped, const QByteArray &header,
 namespace {
 
 constexpr int kSectionIsolationProjectVersion = 3;
+constexpr int kMotorsport2UvProjectVersion = 5;
+constexpr int kMotorsport2NativeRightProjectVersion = 6;
+constexpr int kMotorsport2RightOnlyProjectVersion = 7;
 
 void collectSectionShapes(scene::Layer &layer, QVector<scene::Shape *> &shapes) {
     if (layer.kind() == scene::LayerKind::Shape) {
@@ -801,6 +819,7 @@ void restoreSectionIsolationVisibility(Project &project) {
 } // namespace
 
 Project projectFromJson(const QJsonObject &object) {
+    const int version = object.value(QStringLiteral("version")).toInt(0);
     if (object.contains(QStringLiteral("format"))) {
         const QString format =
             object.value(QStringLiteral("format")).toString();
@@ -808,7 +827,7 @@ Project projectFromJson(const QJsonObject &object) {
             && format != QLatin1String(LegacyProjectJsonFormat)) {
             throw std::runtime_error("not an editor project");
         }
-        if (object.value(QStringLiteral("version")).toInt(0) > ProjectJsonVersion) {
+        if (version > ProjectJsonVersion) {
             throw std::runtime_error("unsupported project version");
         }
     }
@@ -883,8 +902,16 @@ Project projectFromJson(const QJsonObject &object) {
             project.motorsport2LiveryGuid = static_cast<quint32>(guid);
         }
     }
-    if (object.value(QStringLiteral("version")).toInt(0) <= kSectionIsolationProjectVersion) {
+    if (version <= kSectionIsolationProjectVersion) {
         restoreSectionIsolationVisibility(project);
+    }
+    if (version <= kMotorsport2UvProjectVersion) {
+        detail::reorientMotorsport2LiverySections(project, detail::Motorsport2SectionOrientation::Legacy);
+    }
+    if (version <= kMotorsport2RightOnlyProjectVersion && detail::isMotorsport2Livery(project.liverySource)) {
+        const bool rightAlreadyNormalized = version > kMotorsport2NativeRightProjectVersion && project.carId != 0;
+        resolveMotorsport2Car(project, project.name);
+        detail::normalizeMotorsport2Sections(project, rightAlreadyNormalized);
     }
     const QJsonArray colorSwatches = object.value(QStringLiteral("color_swatches")).toArray();
     project.colorSwatches.reserve(colorSwatches.size());

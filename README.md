@@ -24,7 +24,7 @@ I ~hate~ love this name. A standalone C++ QT editor for Forza vinyl groups and l
 
 ## Features
 
-- Import/export to Forza proprietary binary format.
+- Import/export to Forza proprietary binary formats.
 - Save/load project to .3so - json-like zlib container.
 - Full transformations for shapes and groups.
 - Custom groups, reusable in multiple projects.
@@ -32,6 +32,7 @@ I ~hate~ love this name. A standalone C++ QT editor for Forza vinyl groups and l
 - Direct shape parity with the game engine.
 - 3D car preview with live livery projection; auto-loads the matching car model.
 - Blazingly fast perfomance thanks to C++.
+- Livery migration from and to legacy xb360 titles.
 
 ## Usage
 
@@ -107,7 +108,6 @@ Encoder/decoder should be pretty robust now, PGS, WGS and LIV can be read withou
 | Motosport 3 | Import/Export  | Import/Export | LIV/LVG       |
 | Motosport 2 | Import/Export  | Import/Export | LIV/LVG       |
 
-*360 titles have export support but it is not stable
 
 ## Documentation
 

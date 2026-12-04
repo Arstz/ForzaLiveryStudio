@@ -4711,5 +4711,332 @@
   },
   "32065": {
     "name": "Liquid Mark 3 (FM4FH1)"
+  },
+  "30101": {
+    "name": "Square (FM2)"
+  },
+  "30102": {
+    "name": "Circle (FM2)"
+  },
+  "30900": {
+    "name": "Triangle (FM2)"
+  },
+  "30901": {
+    "name": "Right triangle (FM2)"
+  },
+  "30902": {
+    "name": "Hexagon (FM2)"
+  },
+  "30106": {
+    "name": "Octagon (FM2)"
+  },
+  "30107": {
+    "name": "Cut square (FM2)"
+  },
+  "30108": {
+    "name": "Five point star (FM2)"
+  },
+  "30109": {
+    "name": "Half circle (FM2)"
+  },
+  "30110": {
+    "name": "Shield (FM2)"
+  },
+  "30903": {
+    "name": "Square frame (FM2)"
+  },
+  "30904": {
+    "name": "Thick circle frame"
+  },
+  "30905": {
+    "name": "Thick triangle frame"
+  },
+  "30906": {
+    "name": "Thick right triangle frame"
+  },
+  "30907": {
+    "name": "Thick hexagon frame"
+  },
+  "30908": {
+    "name": "Thick octagon frame"
+  },
+  "30909": {
+    "name": "Thick cut square frame"
+  },
+  "30118": {
+    "name": "Star frame (FM2)"
+  },
+  "30910": {
+    "name": "Thick half circle frame"
+  },
+  "30911": {
+    "name": "Shield frame"
+  },
+  "30121": {
+    "name": "Pentagon star (FM2)"
+  },
+  "30122": {
+    "name": "Rounded square (FM2)"
+  },
+  "30123": {
+    "name": "Ten point star (FM2)"
+  },
+  "30124": {
+    "name": "Bean (FM2)"
+  },
+  "30912": {
+    "name": "Up arrow (FM2)"
+  },
+  "30126": {
+    "name": "Fan (FM2)"
+  },
+  "30127": {
+    "name": "Fang (FM2)"
+  },
+  "30128": {
+    "name": "Teardrop (FM2)"
+  },
+  "30913": {
+    "name": "Half crescent (FM2)"
+  },
+  "30130": {
+    "name": "Quarter circle (FM2)"
+  },
+  "30914": {
+    "name": "Bracket (FM2)"
+  },
+  "30915": {
+    "name": "Thick crescent"
+  },
+  "30916": {
+    "name": "Triangle tip (FM2)"
+  },
+  "30917": {
+    "name": "Arrow tip (FM2)"
+  },
+  "30918": {
+    "name": "Notched arrow tip"
+  },
+  "30919": {
+    "name": "Open hexagon frame"
+  },
+  "30920": {
+    "name": "Diagonal slash (FM2)"
+  },
+  "30921": {
+    "name": "Quarter circle corner"
+  },
+  "30139": {
+    "name": "Garlic (FM2)"
+  },
+  "30922": {
+    "name": "Jagged arch"
+  },
+  "30201": {
+    "name": "Trail circles (FM2)"
+  },
+  "30202": {
+    "name": "Trail squares (FM2)"
+  },
+  "30203": {
+    "name": "Trail mixed (FM2)"
+  },
+  "30923": {
+    "name": "Concentric ring block"
+  },
+  "30924": {
+    "name": "Dotted halftone streak"
+  },
+  "30925": {
+    "name": "Diagonal tires (FM2)"
+  },
+  "30926": {
+    "name": "Gradient flag 1 (FM2)"
+  },
+  "30927": {
+    "name": "Gradient flag 2 (FM2)"
+  },
+  "30209": {
+    "name": "Gradient flag 3 (FM2)"
+  },
+  "30210": {
+    "name": "Gradient flag 4 (FM2)"
+  },
+  "30211": {
+    "name": "Gradient square 1 OUT (FM2)"
+  },
+  "30212": {
+    "name": "Gradient square NE (FM2)"
+  },
+  "30213": {
+    "name": "Gradient square NS (FM2)"
+  },
+  "30928": {
+    "name": "Gradient square 2 OUT (FM2)"
+  },
+  "30929": {
+    "name": "Gradient diamond (FM2)"
+  },
+  "30216": {
+    "name": "Gradient square SW (FM2)"
+  },
+  "30217": {
+    "name": "Gradient square vertical (FM2)"
+  },
+  "30218": {
+    "name": "Gradient stripes 1 (FM2)"
+  },
+  "30219": {
+    "name": "Gradient stripes 2 (FM2)"
+  },
+  "30220": {
+    "name": "Gradient stripes 3 (FM2)"
+  },
+  "30930": {
+    "name": "Gradient triangle EW (FM2)"
+  },
+  "30931": {
+    "name": "Gradient triangle WE (FM2)"
+  },
+  "30223": {
+    "name": "Gradient right arrow 1 (FM2)"
+  },
+  "30932": {
+    "name": "Gradient right arrow 2 (FM2)"
+  },
+  "30933": {
+    "name": "Gradient twin lines"
+  },
+  "30226": {
+    "name": "Gradient circle 1 OUT (FM2)"
+  },
+  "30227": {
+    "name": "Gradient circle NS (FM2)"
+  },
+  "30228": {
+    "name": "Gradient circle 2 OUT (FM2)"
+  },
+  "30229": {
+    "name": "Gradient circle IN (FM2)"
+  },
+  "30934": {
+    "name": "Gradient bullet (FM2)"
+  },
+  "30232": {
+    "name": "Gradient twelve point star (FM2)"
+  },
+  "30233": {
+    "name": "Gradient five point star OUT (FM2)"
+  },
+  "30234": {
+    "name": "Gradient five point star IN (FM2)"
+  },
+  "30235": {
+    "name": "Gradient lightning bolt 1 (FM2)"
+  },
+  "30236": {
+    "name": "Gradient lightning bolt 2 (FM2)"
+  },
+  "30237": {
+    "name": "Gradient flame 1 (FM2)"
+  },
+  "30238": {
+    "name": "Gradient flame 2 (FM2)"
+  },
+  "30239": {
+    "name": "Gradient flame 3 (FM2)"
+  },
+  "30240": {
+    "name": "Gradient flame 4 (FM2)"
+  },
+  "30935": {
+    "name": "Staggered squares"
+  },
+  "30936": {
+    "name": "Rough diagonal checkerboard"
+  },
+  "30937": {
+    "name": "Double chevron tread"
+  },
+  "30938": {
+    "name": "Scalloped triple stripe"
+  },
+  "30939": {
+    "name": "Jagged star stripe"
+  },
+  "30940": {
+    "name": "Cracked twin stripes"
+  },
+  "30941": {
+    "name": "Scrollwork border"
+  },
+  "30942": {
+    "name": "Tapered target rings"
+  },
+  "30943": {
+    "name": "Pixelated wave stripe"
+  },
+  "30944": {
+    "name": "Ragged stripe stack"
+  },
+  "30427": {
+    "name": "Tear 15 (FM2)"
+  },
+  "30440": {
+    "name": "Abstract Tear 5 (FM2)"
+  },
+  "30603": {
+    "name": "Horizontal Flame 3 (FM2)"
+  },
+  "30605": {
+    "name": "Horizontal Flame 5 (FM2)"
+  },
+  "30616": {
+    "name": "Horizontal Flame 12 (FM2)"
+  },
+  "30715": {
+    "name": "Brush Splat 5 (FM2)"
+  },
+  "30945": {
+    "name": "Solid paint splat"
+  },
+  "30802": {
+    "name": "Curved Tribal Pattern 1 (FM2)"
+  },
+  "30946": {
+    "name": "Curved Tribal Pattern 7"
+  },
+  "30839": {
+    "name": "Curved Tribal Pattern 22 (FM2)"
+  },
+  "30947": {
+    "name": "Gradient flame 3 (FM3/FM4/FH1)"
+  },
+  "31427": {
+    "name": "Tear 15 (FM3/FM4/FH1)"
+  },
+  "31440": {
+    "name": "Abstract Tear 5 (FM3/FM4/FH1)"
+  },
+  "31603": {
+    "name": "Horizontal Flame 3 (FM3/FM4/FH1)"
+  },
+  "31605": {
+    "name": "Horizontal Flame 5 (FM3/FM4/FH1)"
+  },
+  "31616": {
+    "name": "Horizontal Flame 12 (FM3/FM4/FH1)"
+  },
+  "31715": {
+    "name": "Brush Splat 5 (FM3/FM4/FH1)"
+  },
+  "31802": {
+    "name": "Curved Tribal Pattern 1 (FM3/FM4/FH1)"
+  },
+  "31839": {
+    "name": "Curved Tribal Pattern 22 (FM3/FM4/FH1)"
+  },
+  "30948": {
+    "name": "Petals (FM3/FM4/FH1)"
   }
 }

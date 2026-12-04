@@ -24,6 +24,8 @@ constexpr quint32 kLaterModelVersion = 3;
 constexpr quint32 kMeshType = 1;
 constexpr quint32 kVertexBufferType = 2;
 constexpr quint32 kIndexBufferType = 3;
+constexpr quint32 kMotorsport2BufferVersion = 1;
+constexpr quint32 kMotorsport2MaterialNameTag = 3;
 constexpr quint32 kTriangleList = 4;
 constexpr quint32 kTriangleStrip = 6;
 constexpr quint16 kStripRestart = std::numeric_limits<quint16>::max();
@@ -63,12 +65,17 @@ void skipString(BinaryCursor &cursor, const QByteArray &model) {
 }
 
 int appendVertices(QJsonArray &vertices, BinaryCursor &cursor, const QByteArray &model,
-                   const ModelLayout &layout) {
-    if (cursor.u32() != kVertexBufferType) {
+                   const ModelLayout &layout, bool motorsport2) {
+    const quint32 type = cursor.u32();
+    if ((motorsport2 && (type != kMotorsport2BufferVersion || cursor.u32() != kMotorsport2BufferVersion))
+        || (!motorsport2 && type != kVertexBufferType)) {
         throw std::runtime_error("unsupported vinyl model vertex buffer");
     }
     const quint32 count = cursor.u32();
     const quint32 stride = cursor.u32();
+    if (motorsport2 && (cursor.u32() != type || cursor.u32() != count || cursor.u32() != stride)) {
+        throw std::runtime_error("invalid FM2 vinyl model vertex buffer");
+    }
     const auto recordSize = layout.vertexPrefixSize + stride;
     if ((stride != kVertexSize && (layout.vertexPrefixSize != 0 || stride != 2 * kVertexSize))
         || count > kStripRestart || count > (model.size() - cursor.position()) / recordSize) {
@@ -134,11 +141,41 @@ void appendTriangles(QJsonArray &triangles, BinaryCursor &cursor, const QByteArr
     }
 }
 
+quint32 readPrimitiveType(BinaryCursor &cursor, const QByteArray &model, bool motorsport2) {
+    if (motorsport2) {
+        for (int field = 0; field < 4; ++field) {
+            if (cursor.u32() != kMotorsport2BufferVersion) {
+                throw std::runtime_error("invalid FM2 vinyl shape material");
+            }
+        }
+        if (cursor.u8() != 0 || cursor.u32() != kMotorsport2MaterialNameTag) {
+            throw std::runtime_error("invalid FM2 vinyl shape material name");
+        }
+        skipString(cursor, model);
+        const quint32 type = cursor.u32();
+        cursor.skip(sizeof(quint32));
+
+        return type;
+    }
+    cursor.skip(kMaterialHeaderSize);
+    const quint8 materialType = cursor.u8();
+    if (materialType != 1 && materialType != 2) {
+        throw std::runtime_error("unsupported vinyl shape material type");
+    }
+    skipString(cursor, model);
+    cursor.skip(kPrimitiveTypeOffset);
+    const quint32 type = cursor.u32();
+    cursor.skip(kMaterialDataSize - kPrimitiveTypeOffset - sizeof(quint32));
+
+    return type;
+}
+
 QJsonObject decodeShapeModel(const QByteArray &model, const QString &name) {
     BinaryCursor cursor(model, "truncated vinyl shape model", fls::detail::ByteOrder::BigEndian);
     QJsonArray vertices;
     QJsonArray triangles;
-    const ModelLayout layout = modelLayout(cursor.u32());
+    const quint32 version = cursor.u32();
+    const ModelLayout layout = modelLayout(version);
     const double minimumX = cursor.f32();
     const double minimumY = cursor.f32();
     cursor.skip(2 * sizeof(float));
@@ -152,6 +189,7 @@ QJsonObject decodeShapeModel(const QByteArray &model, const QString &name) {
         || height <= 0.0 || meshCount == 0 || meshCount > (model.size() - cursor.position()) / layout.meshBoundsSize) {
         throw std::runtime_error("invalid vinyl shape model header");
     }
+    bool motorsport2 = false;
     for (quint32 index = 0; index < meshCount; ++index) {
         if (cursor.u32() != kMeshType) {
             throw std::runtime_error("unsupported vinyl shape mesh type");
@@ -161,20 +199,17 @@ QJsonObject decodeShapeModel(const QByteArray &model, const QString &name) {
             throw std::runtime_error("invalid vinyl shape mesh name");
         }
         skipString(cursor, model);
-        const int vertexStart = static_cast<int>(vertices.size());
-        const int vertexCount = appendVertices(vertices, cursor, model, layout);
-        cursor.skip(kMaterialHeaderSize);
-        const quint8 materialType = cursor.u8();
-        if (materialType != 1 && materialType != 2) {
-            throw std::runtime_error("unsupported vinyl shape material type");
+        if (index == 0) {
+            motorsport2 = version == kOriginalModelVersion
+                && fls::detail::bytesAt(model, cursor.position(), {0, 0, 0, kMotorsport2BufferVersion});
         }
-        skipString(cursor, model);
-        cursor.skip(kPrimitiveTypeOffset);
-        const quint32 primitiveType = cursor.u32();
-        cursor.skip(kMaterialDataSize - kPrimitiveTypeOffset - sizeof(quint32));
+        const int vertexStart = static_cast<int>(vertices.size());
+        const int vertexCount = appendVertices(vertices, cursor, model, layout, motorsport2);
+        const quint32 primitiveType = readPrimitiveType(cursor, model, motorsport2);
         appendTriangles(triangles, cursor, model, vertexStart, vertexCount, primitiveType);
     }
-    if (model.size() - cursor.position() != layout.footerSize || triangles.isEmpty()) {
+    const int footerSize = motorsport2 ? 0 : layout.footerSize;
+    if (model.size() - cursor.position() != footerSize || triangles.isEmpty()) {
         throw std::runtime_error("invalid vinyl shape model geometry");
     }
 
