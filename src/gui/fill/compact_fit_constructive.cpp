@@ -4,7 +4,6 @@
 #include "polygon_mesh.h"
 
 #include <clipper2/clipper.h>
-#include <QElapsedTimer>
 #include <QLineF>
 #include <QSet>
 #include <algorithm>
@@ -16,7 +15,6 @@
 namespace gui::compact {
 namespace {
 
-constexpr int kConstructionMilliseconds = 10000;
 constexpr int kTriangleShapeId = 103;
 constexpr int kSquareShapeId = 101;
 constexpr int kRawVerificationLimit = 8;
@@ -286,14 +284,17 @@ catalog::FillResult constructAttempt(const catalog::Region &authored,
 catalog::FillResult constructiveCover(const catalog::Region &region,
     const QVector<catalog::Primitive> &primitives, const FillOptions &options,
     const std::function<bool()> &cancelled) {
-    QElapsedTimer timer;
-    timer.start();
+    const std::array modes{QStringLiteral("centered"), QStringLiteral("rawedges"), QStringLiteral("slabs")};
+    SearchTiming timing(options.timeBudgetMilliseconds);
+    WorkTiming attempts(timing.automatic(), 1);
+    const int attemptLimit = static_cast<int>(kConstructionTolerances.size() * modes.size());
+    int completed = 0;
     const auto stop = [&] {
-        return (cancelled && cancelled()) || timer.elapsed() >= kConstructionMilliseconds;
+        return (cancelled && cancelled()) || timing.explicitDeadlineReached() || attempts.deadlineReached();
     };
     catalog::FillResult result;
     for (const double tolerance : kConstructionTolerances) {
-        for (const auto &mode : {QStringLiteral("centered"), QStringLiteral("rawedges"), QStringLiteral("slabs")}) {
+        for (const auto &mode : modes) {
             if (stop())
                 break;
             try {
@@ -301,23 +302,25 @@ catalog::FillResult constructiveCover(const catalog::Region &region,
                     std::min(tolerance, options.inwardAllowance * 0.5), stop);
                 if (stop())
                     break;
-                result.diagnostics.insert(QStringLiteral("constructionMilliseconds"), timer.elapsed());
+                result.diagnostics.insert(QStringLiteral("constructionMilliseconds"), timing.elapsedMilliseconds());
 
                 return result;
             } catch (const std::exception &error) {
                 result.fill.error = QString::fromUtf8(error.what());
                 result.fill.placements.clear();
             }
+            attempts.observe(++completed, attemptLimit);
         }
         if (stop())
             break;
     }
     result.fill.cancelled = cancelled && cancelled();
+    result.fill.timedOut = timing.explicitDeadlineReached() || attempts.deadlineReached();
     if (result.fill.cancelled)
         result.fill.placements.clear();
     if (result.fill.error.isEmpty() && result.fill.placements.isEmpty())
         result.fill.error = QStringLiteral("Constructive cover exhausted its time allowance");
-    result.diagnostics.insert(QStringLiteral("constructionMilliseconds"), timer.elapsed());
+    result.diagnostics.insert(QStringLiteral("constructionMilliseconds"), timing.elapsedMilliseconds());
 
     return result;
 }

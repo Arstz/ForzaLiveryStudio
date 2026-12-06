@@ -3185,25 +3185,15 @@ catalog::FillResult seedRegion(const catalog::Region &region, const QVector<cata
 
 static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
                                const compact::FillOptions &options, const std::function<bool()> &cancelled,
-                               const std::function<void(int, double, double)> &progress) {
+                               const std::function<void(int, double, double)> &progress,
+                               compact::SearchTiming &timing) {
     if (!options.initialPlacements.isEmpty()) {
-        return compact::fillRegion(request, primitives, options, cancelled, progress);
+        return compact::refineRegion(request, primitives, options, cancelled, progress, timing);
     }
-    QElapsedTimer searchTimer;
-    searchTimer.start();
-    int vertices = request.points.size();
-    int holes = 0;
-    for (const auto &loop : request.loops) {
-        vertices += loop.points.size();
-        holes += loop.kind == PenLoopKind::Cutout;
-    }
-    const auto budget = compact::searchBudget(vertices, holes, 1, 0, options.evaluationBudget);
-    int timeBudget = options.timeBudgetMilliseconds < 0 ? 0
-        : options.timeBudgetMilliseconds > 0 ? options.timeBudgetMilliseconds
-        : options.adaptiveBudget && !options.seedOnly ? budget.milliseconds : 0;
     const auto stopSeed = [&] {
-        return stopped(cancelled) || (timeBudget > 0 && searchTimer.elapsed() >= timeBudget);
+        return stopped(cancelled) || timing.explicitDeadlineReached();
     };
+    const double seedStarted = timing.elapsedMilliseconds();
     const int seedWork = std::max(1, options.evaluationBudget / 5);
     const int totalWork = options.evaluationBudget + seedWork;
     auto seedOptions = options;
@@ -3214,6 +3204,7 @@ static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, cons
     };
     auto reusable = std::make_shared<QVector<compact::ReusableCandidate>>();
     auto seed = buildSeed(request, primitives, seedOptions, stopSeed, reusable.get(), nullptr, {}, true);
+    seed.diagnostics.insert(QStringLiteral("elapsedMilliseconds"), timing.elapsedMilliseconds() - seedStarted);
     if (stopped(cancelled)) {
         seed.fill.cancelled = true;
         seed.fill.placements.clear();
@@ -3222,8 +3213,10 @@ static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, cons
     }
     seed.fill.cancelled = false;
     if (!seed.fill.error.isEmpty() || seed.fill.placements.isEmpty()) {
-        if (seed.fill.error.isEmpty())
+        if (seed.fill.error.isEmpty()) {
+            seed.fill.timedOut = timing.explicitDeadlineReached();
             seed.fill.error = QStringLiteral("Compact Fit profile search ended before a placement seed was available");
+        }
 
         return seed;
     }
@@ -3232,18 +3225,12 @@ static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, cons
     }
     if (options.seedOnly)
         return seed;
-    if (options.adaptiveBudget && options.timeBudgetMilliseconds == 0)
-        timeBudget = std::max(timeBudget, compact::searchBudget(vertices, holes,
-            std::max(1, static_cast<int>(request.loops.size()) - holes), seed.fill.placements.size(),
-            options.evaluationBudget).milliseconds);
+    timing.seedReady();
+    seed.diagnostics.insert(QStringLiteral("operationTimeBudgetMilliseconds"), timing.budgetMilliseconds());
     if (options.replacementCandidates)
         *reusable += *options.replacementCandidates;
     auto refinement = options;
     refinement.initialPlacements = seed.fill.placements;
-    if (options.timeBudgetMilliseconds > 0)
-        refinement.timeBudgetMilliseconds = std::max(1, options.timeBudgetMilliseconds - static_cast<int>(searchTimer.elapsed()));
-    else if (timeBudget > 0)
-        refinement.timeBudgetMilliseconds = timeBudget;
     refinement.replacementCandidates = std::move(reusable);
     int reportedRefinementWork = 0;
     refinement.workProgress = [&](int count, int evaluated, int) {
@@ -3252,7 +3239,7 @@ static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, cons
             options.workProgress(count, seedWork + std::min(reportedRefinementWork, options.evaluationBudget), totalWork);
         }
     };
-    auto result = compact::fillRegion(request, primitives, refinement, cancelled, progress);
+    auto result = compact::refineRegion(request, primitives, refinement, cancelled, progress, timing);
     if (options.retainFailedFill && !result.fill.error.isEmpty() && result.fill.placements.isEmpty()
         && !result.fill.cancelled && !stopped(cancelled)) {
         seed.fill.error = result.fill.error;
@@ -3275,22 +3262,20 @@ static catalog::FillResult fillNativeAttempt(const PenFillRequest &request, cons
 
 static catalog::FillResult fillAttempt(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
     const compact::FillOptions &options, const std::function<bool()> &cancelled,
-    const std::function<void(int, double, double)> &progress) {
-    constexpr int kWholeShapeMinimumBudget = 3000;
-    constexpr int kDiscoveryMilliseconds = 4000;
+    const std::function<void(int, double, double)> &progress, compact::SearchTiming &timing) {
     if (options.seedOnly || options.thinRegion || options.thinRegionQuality
-        || !options.initialPlacements.isEmpty() || options.evaluationBudget < kWholeShapeMinimumBudget
+        || !options.initialPlacements.isEmpty() || options.evaluationBudget < compact::kInitialSearchWork
         || options.shapeBudget < 1 || !std::isfinite(options.observationScale) || options.observationScale <= 0
         || !std::isfinite(options.inwardAllowance) || options.inwardAllowance <= 0
         || !std::isfinite(options.boundaryAllowance) || options.boundaryAllowance <= 0
         || !std::isfinite(options.areaErrorRatio) || options.areaErrorRatio <= 0 || options.areaErrorRatio >= 1)
-        return fillNativeAttempt(request, primitives, options, cancelled, progress);
-    QElapsedTimer timer;
-    timer.start();
-    const int discoveryMilliseconds = options.timeBudgetMilliseconds > 0
-        ? std::min(kDiscoveryMilliseconds, std::max(1, options.timeBudgetMilliseconds / 4)) : kDiscoveryMilliseconds;
+        return fillNativeAttempt(request, primitives, options, cancelled, progress, timing);
+    const double discoveryStarted = timing.elapsedMilliseconds();
+    const double discoveryLimit = options.timeBudgetMilliseconds > 0
+        ? options.timeBudgetMilliseconds / 4.0 : options.timeBudgetMilliseconds;
     const auto discoveryDeadlineReached = [&] {
-        return options.timeBudgetMilliseconds >= 0 && timer.elapsed() >= discoveryMilliseconds;
+        return timing.explicitDeadlineReached()
+            || (discoveryLimit > 0 && timing.elapsedMilliseconds() - discoveryStarted >= discoveryLimit);
     };
     const auto stopDiscovery = [&] {
         return stopped(cancelled) || discoveryDeadlineReached();
@@ -3298,12 +3283,18 @@ static catalog::FillResult fillAttempt(const PenFillRequest &request, const QVec
     QJsonObject diagnostics;
     auto candidates = std::make_shared<QVector<compact::ReusableCandidate>>();
     try {
-        const auto region = catalog::buildRegion(request, cancelled);
+        const auto region = catalog::buildRegion(request, stopDiscovery);
         *candidates = compact::wholeShapeCandidates(request, region, primitives, options, stopDiscovery);
+        const double candidateMilliseconds = timing.elapsedMilliseconds() - discoveryStarted;
         auto cover = compact::selectWholeShapeCover(region, primitives, options, *candidates, stopDiscovery);
         diagnostics = cover.diagnostics;
-        diagnostics.insert(QStringLiteral("milliseconds"), timer.elapsed());
-        diagnostics.insert(QStringLiteral("deadlineReached"), discoveryDeadlineReached());
+        const auto checks = diagnostics.value(QStringLiteral("wholeShapeSearch")).toObject();
+        const double checkBudget = checks.value(QStringLiteral("timeBudgetMilliseconds")).toDouble();
+        diagnostics.insert(QStringLiteral("milliseconds"), timing.elapsedMilliseconds() - discoveryStarted);
+        diagnostics.insert(QStringLiteral("timeBudgetMilliseconds"),
+            timing.automatic() ? (checkBudget > 0 ? candidateMilliseconds + checkBudget : 0) : discoveryLimit);
+        diagnostics.insert(QStringLiteral("deadlineReached"),
+            discoveryDeadlineReached() || checks.value(QStringLiteral("deadlineReached")).toBool());
         if (!cover.fill.placements.isEmpty() && !stopped(cancelled)) {
             cover.diagnostics.insert(QStringLiteral("wholeShapeDiscovery"), diagnostics);
             cover.diagnostics.insert(QStringLiteral("strategy"), QStringLiteral("joint whole-shape cover"));
@@ -3324,10 +3315,8 @@ static catalog::FillResult fillAttempt(const PenFillRequest &request, const QVec
     if (options.replacementCandidates)
         *candidates += *options.replacementCandidates;
     auto refinement = options;
-    if (options.timeBudgetMilliseconds > 0)
-        refinement.timeBudgetMilliseconds = std::max(1, options.timeBudgetMilliseconds - int(timer.elapsed()));
     refinement.replacementCandidates = candidates;
-    auto result = fillNativeAttempt(request, primitives, refinement, cancelled, progress);
+    auto result = fillNativeAttempt(request, primitives, refinement, cancelled, progress, timing);
     result.diagnostics.insert(QStringLiteral("wholeShapeDiscovery"), diagnostics);
 
     return result;
@@ -3336,10 +3325,11 @@ static catalog::FillResult fillAttempt(const PenFillRequest &request, const QVec
 catalog::FillResult fillRegion(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
                                const compact::FillOptions &options, const std::function<bool()> &cancelled,
                                const std::function<void(int, double, double)> &progress) {
-    auto result = compact::fitInObservationUnits(request, primitives, options, cancelled, progress,
+    compact::SearchTiming timing(options.timeBudgetMilliseconds);
+    auto result = compact::fitInObservationUnits(request, primitives, options, cancelled, progress, timing,
         [&](const PenFillRequest &workingRequest, const compact::FillOptions &workingOptions,
             const std::function<void(int, double, double)> &workingProgress) {
-            return fillAttempt(workingRequest, primitives, workingOptions, cancelled, workingProgress);
+            return fillAttempt(workingRequest, primitives, workingOptions, cancelled, workingProgress, timing);
         });
     if (stopped(cancelled)) {
         result.fill.cancelled = true;

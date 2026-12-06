@@ -150,9 +150,14 @@ holes, components and seed count increase the initial allowance and ceiling, up 
 `evaluationBudget`. Remaining work is issued in growing rounds on the same
 objective, caches and placement state. Lower verified shape count or improved
 incomplete coverage resets patience; two stalled rounds stop further extensions.
-A verified one-shape fit stops count search. The automatic search allowance ranges
-from 3 to 20 seconds. Deadlines are cooperative: an in-progress geometry operation
-and final output verification can finish after the allowance.
+A verified one-shape fit stops count search. Automatic timing begins with a
+work-bounded seed search. The first placement seed sets an operation allowance of
+five times the elapsed time. Refinement can extend that estimate based on its own
+measured evaluation rate. Discovery, boundary repair, and coordinate repair
+estimate time from their completed work with the same margin. This applies to CPU
+and CUDA execution, including fallback. Work ceilings bound the search.
+Deadlines are cooperative. An in-progress geometry operation and final output
+verification can finish after the allowance.
 
 Internal deadlines return the best verified checkpoint. Explicit user
 cancellation clears placements. Whole-shape discovery uses an affine frame based
@@ -173,10 +178,9 @@ inside leeway; the complete proposal must pass the same output checks.
 Every accepted cover passes the full original coverage, contour, corner and
 topology checks with reconstructed output transforms. Near-feasible covers can
 use up to four refinement trials, limited to 4,800 evaluations or one fifth of
-the caller's evaluation budget. Discovery has a cooperative four-second deadline
-when time limits are enabled; an explicit operation deadline reduces that
-allowance and includes discovery time. Unselected candidates remain available to
-native refinement, which retains its evaluation allowance. These bounds limit
+the caller's evaluation budget. An explicit operation deadline includes discovery
+time. Unselected candidates remain available to native refinement, which retains
+its evaluation allowance. These bounds limit
 search work; they do not guarantee the minimum shape count for arbitrary contours.
 
 A failed compact search reports its failed checks. Triangulated covers remain

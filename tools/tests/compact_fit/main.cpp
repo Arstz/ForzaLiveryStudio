@@ -411,7 +411,7 @@ void adaptiveBudgetTests(const QVector<gui::catalog::Primitive> &primitives) {
     using namespace gui::compact;
     const auto simple = searchBudget(4, 0, 1, 2, 60000);
     const auto complex = searchBudget(128, 8, 4, 120, 60000);
-    require(complex.maximumEvaluations > simple.maximumEvaluations && complex.milliseconds > simple.milliseconds,
+    require(complex.maximumEvaluations > simple.maximumEvaluations && complex.initialEvaluations > simple.initialEvaluations,
         QStringLiteral("Complexity did not increase the search allowance"));
     require(searchBudget(128, 8, 4, 120, 400).maximumEvaluations == 400,
         QStringLiteral("Adaptive search exceeded the caller ceiling"));
@@ -4014,27 +4014,36 @@ int main(int argc, char **argv) {
                 || arguments[1] == QStringLiteral("--replay-profile-cpu"));
         if ((arguments.size() == 3 || budgetedProfileReplay)
             && arguments[1].startsWith(QStringLiteral("--replay"))) {
+            const bool profileReplay = arguments[1] == QStringLiteral("--replay-profile")
+                || arguments[1] == QStringLiteral("--replay-profile-cpu");
+            const bool seedReplay = arguments[1] == QStringLiteral("--replay-seed")
+                || arguments[1] == QStringLiteral("--replay-seed-cpu");
             gui::catalog::FillOptions replayOptions;
             if (arguments[1] == QStringLiteral("--replay-mesh")) {
                 replayOptions.candidateLimit = 0;
                 replayOptions.searchNodes = 0;
-            } else if (arguments[1] == QStringLiteral("--replay-seed")
-                       || arguments[1] == QStringLiteral("--replay-seed-cpu")) {
-                // Seed-only replay keeps large contour comparisons practical.
             } else if (arguments[1] == QStringLiteral("--replay-compact")) {
                 replayOptions.candidateLimit = 1;
                 replayOptions.searchNodes = 0;
             } else {
-                require(arguments[1] == QStringLiteral("--replay")
-                        || arguments[1] == QStringLiteral("--replay-profile")
-                        || arguments[1] == QStringLiteral("--replay-profile-cpu"),
+                require(arguments[1] == QStringLiteral("--replay") || profileReplay || seedReplay,
                         QStringLiteral("Unknown replay mode"));
             }
             const auto request = readRequest(arguments[2]);
+            gui::compact::FillOptions profileOptions;
             QFile log(arguments[2]);
             if (log.open(QIODevice::ReadOnly)) {
-                const auto recorded = QJsonDocument::fromJson(log.readAll()).object()
-                    .value(QStringLiteral("result")).toObject().value(QStringLiteral("placements")).toArray();
+                const auto recordedLog = QJsonDocument::fromJson(log.readAll()).object();
+                if (profileReplay || seedReplay) {
+                    profileOptions.boundaryAllowance = recordedLog.value(QStringLiteral("requestedBoundaryAllowance"))
+                        .toDouble(profileOptions.boundaryAllowance);
+                    profileOptions.inwardAllowance = recordedLog.value(QStringLiteral("inwardAllowance"))
+                        .toDouble(profileOptions.inwardAllowance * recordedLog.value(QStringLiteral("coverageDefaultScale")).toDouble(1.0));
+                    profileOptions.areaErrorRatio = recordedLog.value(QStringLiteral("areaErrorRatio"))
+                        .toDouble(profileOptions.areaErrorRatio);
+                }
+                const auto recorded = recordedLog.value(QStringLiteral("result")).toObject()
+                    .value(QStringLiteral("placements")).toArray();
                 if (!recorded.isEmpty()) {
                     gui::catalog::Polygons supports;
                     for (const auto &entry : recorded) {
@@ -4056,9 +4065,6 @@ int main(int argc, char **argv) {
                            << '\n' << Qt::flush;
                 }
             }
-            QElapsedTimer timer;
-            timer.start();
-            gui::compact::FillOptions profileOptions;
             if (budgetedProfileReplay) {
                 bool validBudget = false;
                 const int budget = arguments[3].toInt(&validBudget);
@@ -4068,17 +4074,14 @@ int main(int argc, char **argv) {
             profileOptions.retainFailedFill = true;
             profileOptions.useGpu = arguments[1] != QStringLiteral("--replay-profile-cpu")
                 && arguments[1] != QStringLiteral("--replay-seed-cpu");
-            profileOptions.seedOnly = arguments[1] == QStringLiteral("--replay-seed")
-                || arguments[1] == QStringLiteral("--replay-seed-cpu");
-            const auto replay = arguments[1] == QStringLiteral("--replay-seed")
-                || arguments[1] == QStringLiteral("--replay-seed-cpu")
-                || arguments[1] == QStringLiteral("--replay-profile")
-                || arguments[1] == QStringLiteral("--replay-profile-cpu")
+            profileOptions.seedOnly = seedReplay;
+            QElapsedTimer timer;
+            timer.start();
+            const auto replay = profileReplay || seedReplay
                 ? gui::profile::fillRegion(request, fullCatalog, profileOptions)
                 : gui::catalog::fillRegion(request, fullCatalog, replayOptions);
-            if ((arguments[1] == QStringLiteral("--replay-profile")
-                 || arguments[1] == QStringLiteral("--replay-profile-cpu"))
-                && !replay.fill.placements.isEmpty()) {
+            const double elapsedMilliseconds = timer.nsecsElapsed() / 1e6;
+            if (profileReplay && !replay.fill.placements.isEmpty()) {
                 const auto region = gui::catalog::buildRegion(request, {});
                 const QRectF bounds = region.bounds.adjusted(-20, -20, 20, 20);
                 QImage preview(std::max(1, static_cast<int>(std::ceil(bounds.width()))),
@@ -4093,12 +4096,20 @@ int main(int argc, char **argv) {
                 painter.end();
                 preview.save(QStringLiteral("build/profile-replay.bmp"));
             }
-            output << QJsonDocument(replay.diagnostics).toJson(QJsonDocument::Compact) << '\n';
-            if (arguments[1] != QStringLiteral("--replay-seed")
-                && arguments[1] != QStringLiteral("--replay-seed-cpu"))
+            auto diagnostics = replay.diagnostics;
+            diagnostics.insert(QStringLiteral("elapsedMilliseconds"), elapsedMilliseconds);
+            diagnostics.insert(QStringLiteral("replayPlacementCount"), replay.fill.placements.size());
+            output << QJsonDocument(diagnostics).toJson(QJsonDocument::Compact) << '\n';
+            if (profileReplay) {
+                require(replay.fill.error.isEmpty(), replay.fill.error);
+                require(!replay.fill.cancelled && !replay.fill.placements.isEmpty()
+                    && diagnostics.value(QStringLiteral("approximationVerified")).toBool(),
+                    QStringLiteral("Compact Fit replay failed verification"));
+            } else if (!seedReplay) {
                 requireComplete(replay);
+            }
             output << "Replay completed: " << replay.fill.placements.size() << " placements, "
-                   << timer.elapsed() << " ms\n";
+                   << elapsedMilliseconds << " ms\n";
             return 0;
         }
         require(fullCatalog.size() == kDefaultCatalogSize, QStringLiteral("Unexpected curated catalog size"));

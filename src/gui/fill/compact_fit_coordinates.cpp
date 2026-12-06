@@ -11,7 +11,6 @@ namespace {
 
 constexpr double kCoordinateClearanceUlps = 4.0;
 constexpr int kCoordinateRepairEvaluations = 2000;
-constexpr int kCoordinateRepairMilliseconds = 1500;
 constexpr double kCoverageToleranceFraction = 0.25;
 
 const PenPrimitive &placementPrimitive(const PenPlacement &placement, const QVector<catalog::Primitive> &primitives) {
@@ -225,7 +224,7 @@ double scaleCoverageToRegion(PenFillRequest &request, FillOptions &options) {
 catalog::FillResult fitInObservationUnits(const PenFillRequest &request,
     const QVector<catalog::Primitive> &primitives, const FillOptions &options,
     const std::function<bool()> &cancelled, const std::function<void(int, double, double)> &progress,
-    const CoordinateSolver &solver) {
+    SearchTiming &timing, const CoordinateSolver &solver) {
     const auto canonical = canonicalRequest(request);
     const auto &points = canonical.loops.isEmpty() ? canonical.points : canonical.loops.front().points;
     const double unit = options.observationScale;
@@ -288,21 +287,20 @@ catalog::FillResult fitInObservationUnits(const PenFillRequest &request,
             }
             const int remainingWork = std::max(0, options.evaluationBudget
                 - result.diagnostics.value(QStringLiteral("evaluations")).toInt());
-            if (!verified && remainingWork > 0 && !(cancelled && cancelled())) {
+            if (!verified && remainingWork > 0 && !timing.deadlineReached() && !(cancelled && cancelled())) {
                 auto repair = options;
                 repair.initialPlacements = worldPlacements;
                 repair.shapeBudget = std::min(options.shapeBudget, static_cast<int>(worldPlacements.size()));
                 repair.evaluationBudget = std::min(remainingWork, kCoordinateRepairEvaluations);
-                repair.timeBudgetMilliseconds = options.timeBudgetMilliseconds < 0 ? kNoTimeBudget
-                    : options.timeBudgetMilliseconds > 0 ? std::min(options.timeBudgetMilliseconds, kCoordinateRepairMilliseconds)
-                    : kCoordinateRepairMilliseconds;
                 repair.adaptiveBudget = false;
                 repair.retainFailedFill = true;
                 repair.workProgress = {};
+                const double repairStarted = timing.elapsedMilliseconds();
                 auto corrected = solver(request, repair, {});
                 result.diagnostics.insert(QStringLiteral("evaluations"),
                     result.diagnostics.value(QStringLiteral("evaluations")).toInt()
                         + corrected.diagnostics.value(QStringLiteral("evaluations")).toInt());
+                corrected.diagnostics.insert(QStringLiteral("elapsedMilliseconds"), timing.elapsedMilliseconds() - repairStarted);
                 result.diagnostics.insert(QStringLiteral("coordinateRepair"), corrected.diagnostics);
                 if (!corrected.fill.cancelled && corrected.fill.error.isEmpty()
                     && verifyEmittedFill(request, primitives, options, &corrected)) {

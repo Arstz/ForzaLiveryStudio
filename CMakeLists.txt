@@ -18,6 +18,12 @@ if(FLS_ENABLE_CUDA)
         set(FLS_CUDA_AVAILABLE ON)
         set(CMAKE_CUDA_STANDARD 20)
         set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+        set(FLS_CUDA_TARGET_PROPERTIES
+            CUDA_ARCHITECTURES all-major
+            CUDA_RUNTIME_LIBRARY Shared)
+        if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+            list(APPEND FLS_CUDA_TARGET_PROPERTIES VS_GLOBAL_CudaToolkitDir "${CUDAToolkit_TARGET_DIR}")
+        endif()
         if(WIN32)
             file(GLOB FLS_CUDART_DLLS
                 "${CUDAToolkit_BIN_DIR}/x64/cudart64_*.dll"
@@ -65,7 +71,7 @@ if(FLS_CUDA_AVAILABLE)
         $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/Zc:__cplusplus>
         $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8>)
     target_link_libraries(fls_profile_compute PRIVATE CUDA::cudart)
-    set_target_properties(fls_profile_compute PROPERTIES CUDA_ARCHITECTURES all-major CUDA_RUNTIME_LIBRARY Shared)
+    set_target_properties(fls_profile_compute PROPERTIES ${FLS_CUDA_TARGET_PROPERTIES})
 endif()
 
 add_library(fls_lzx STATIC third_party/libmspack/lzxd.c)
@@ -438,10 +444,7 @@ if(FLS_CUDA_AVAILABLE)
     )
     target_link_libraries(
         fls_editor_ui PUBLIC CUDA::cudart)
-    set_target_properties(fls_editor_ui PROPERTIES
-        CUDA_ARCHITECTURES all-major
-        CUDA_RUNTIME_LIBRARY Shared
-    )
+    set_target_properties(fls_editor_ui PROPERTIES ${FLS_CUDA_TARGET_PROPERTIES})
     if(WIN32)
         add_custom_command(TARGET ${FORZA_LIVERY_STUDIO_TARGET} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -547,8 +550,7 @@ if(FLS_BUILD_TESTS)
             $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/Zc:__cplusplus>
             $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8>)
         target_link_libraries(fls_compact_fit_tests PRIVATE CUDA::cudart)
-        set_target_properties(fls_compact_fit_tests PROPERTIES
-            CUDA_ARCHITECTURES all-major CUDA_RUNTIME_LIBRARY Shared)
+        set_target_properties(fls_compact_fit_tests PROPERTIES ${FLS_CUDA_TARGET_PROPERTIES})
     endif()
     if(FLS_CUDA_AVAILABLE AND WIN32)
         add_custom_command(TARGET fls_compact_fit_tests POST_BUILD

@@ -8,6 +8,7 @@
 #include "compact_fit_whole_shapes.h"
 #include "profile_fit_batch.h"
 
+#include <QScopeGuard>
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -158,6 +159,7 @@ struct Objective {
     mutable QJsonObject coverageRejections;
     mutable QJsonObject connectorDiagnostics;
     mutable QJsonObject interiorRepairDiagnostics;
+    mutable QJsonArray boundaryRepairTimings;
     mutable QJsonObject gpuPipelineCandidate;
     mutable QJsonObject gpuPipelineTimings;
     mutable QJsonObject contourPolishDiagnostics;
@@ -3070,7 +3072,7 @@ constexpr double kBoundaryRepairEnergyWeight = 0.1;
 constexpr int kBoundaryRepairLevels = 4;
 constexpr int kBoundaryRepairMoves = 2;
 constexpr int kBoundaryRepairChunk = 1000;
-constexpr int kBoundaryRepairMilliseconds = 1000;
+constexpr int kBoundaryRepairTimingBatch = 16;
 constexpr int kEarlyBoundaryRepairPieces = 8;
 constexpr double kNearBoundaryAreaRatio = 2;
 
@@ -3259,13 +3261,26 @@ void correctJointCorners(QVector<Piece> *pieces, const Objective &objective,
 }
 
 void repairBoundaryDefects(QVector<Piece> *pieces, const Objective &objective,
-    const QVector<catalog::Primitive> &primitives, const std::function<bool()> &cancelled, int round) {
-    QElapsedTimer timer;
-    timer.start();
+    const QVector<catalog::Primitive> &primitives, const std::function<bool()> &cancelled,
+    bool automaticTiming, int round) {
     correctJointCorners(pieces, objective, primitives, cancelled);
+    WorkTiming timing(automaticTiming, kBoundaryRepairTimingBatch);
+    const int start = objective.evaluations;
+    const int ceiling = objective.evaluationLimit - start;
+    bool deadlineReached = false;
+    const auto recordTiming = qScopeGuard([&] {
+        objective.boundaryRepairTimings.push_back(QJsonObject{
+            {QStringLiteral("evaluations"), objective.evaluations - start},
+            {QStringLiteral("elapsedMilliseconds"), timing.elapsedMilliseconds()},
+            {QStringLiteral("timeBudgetMilliseconds"), timing.budgetMilliseconds()},
+            {QStringLiteral("deadlineReached"), deadlineReached}});
+    });
     const auto finished = [&] {
+        timing.observe(objective.evaluations - start, ceiling);
+        deadlineReached = timing.deadlineReached();
+
         return stopped(cancelled) || objective.evaluations >= objective.evaluationLimit
-            || timer.elapsed() >= kBoundaryRepairMilliseconds;
+            || deadlineReached;
     };
     auto current = reductionStateFor(support(*pieces), objective);
     auto order = contourPolishOrder(*pieces, objective, current);
@@ -4313,16 +4328,32 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
     constexpr int kGreedyStarts = 8;
     constexpr int kCoverShapes = 8;
     constexpr int kBeamWidth = 16;
+    constexpr int kTimingBatch = 16;
+    WorkTiming timing(options.timeBudgetMilliseconds == 0, kTimingBatch);
     auto objective = makeObjective(region, options);
     const auto requiredBounds = catalog::painterPath(objective.inner).boundingRect();
     catalog::FillResult result;
     struct Cover { QVector<PenPlacement> placements; Polygons polygons; double error; };
     QVector<Cover> covers;
     QVector<Cover> nearCovers;
+    const int candidateCount = static_cast<int>(candidates.size());
+    const int coverDepth = std::min(kCoverShapes, options.shapeBudget);
+    const int greedyStarts = std::min(kGreedyStarts, candidateCount);
+    const int pairChecks = options.shapeBudget >= 2 ? candidateCount * (candidateCount - 1) / 2 : 0;
+    const int coverChecks = coverDepth > 2 ? (greedyStarts + kBeamWidth) * coverDepth * candidateCount : 0;
+    const int checkCeiling = candidateCount + pairChecks + coverChecks + kMaximumChecks + kRepairChecks;
+    int completedChecks = 0;
     int screened = 0;
+    bool deadlineReached = false;
+    const auto recordCheck = [&] {
+        timing.observe(++completedChecks, checkCeiling);
+    };
+    const auto stopSearch = [&] {
+        deadlineReached = timing.deadlineReached();
+
+        return stopped(cancelled) || deadlineReached;
+    };
     const auto add = [&](int first, int second) {
-        if (cancelled && cancelled())
-            return;
         auto bounds = candidates[first].bounds;
         if (second >= 0)
             bounds = bounds.united(candidates[second].bounds);
@@ -4342,34 +4373,34 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
             covers.push_back({placements, polygons, areaError});
         else if (areaError <= objective.areaBudget)
             nearCovers.push_back({placements, polygons, areaError});
+        recordCheck();
     };
-    for (int first = 0; first < candidates.size(); ++first)
+    for (int first = 0; first < candidateCount && !stopSearch(); ++first)
         add(first, -1);
     if (options.shapeBudget >= 2)
-        for (int first = 0; first < candidates.size(); ++first)
-            for (int second = first+1; second < candidates.size(); ++second)
+        for (int first = 0; first < candidateCount && !stopSearch(); ++first)
+            for (int second = first + 1; second < candidateCount && !stopSearch(); ++second)
                 add(first, second);
     if (covers.isEmpty() && options.shapeBudget > 2) {
-        for (int start = 0; start < std::min(kGreedyStarts, int(candidates.size())); ++start) {
+        for (int start = 0; start < greedyStarts && !stopSearch(); ++start) {
             auto polygons = candidates[start].polygons;
             QVector<PenPlacement> placements{candidates[start].placement};
             QVector<int> selected{start};
-            for (int depth = 1; depth < std::min(kCoverShapes, options.shapeBudget); ++depth) {
-                if (cancelled && cancelled())
-                    break;
+            for (int depth = 1; depth < coverDepth && !stopSearch(); ++depth) {
                 const auto missing = catalog::subtract(objective.target, polygons);
                 int best = -1;
                 double gain = 0;
-                for (int index = 0; index < candidates.size(); ++index) {
+                for (int index = 0; index < candidateCount && !stopSearch(); ++index) {
                     if (selected.contains(index))
                         continue;
                     const double candidateGain = catalog::area(catalog::intersect(missing, candidates[index].polygons));
+                    recordCheck();
                     if (candidateGain > gain) {
                         gain = candidateGain;
                         best = index;
                     }
                 }
-                if (best < 0)
+                if (best < 0 || stopSearch())
                     break;
                 selected.push_back(best);
                 placements.push_back(candidates[best].placement);
@@ -4389,14 +4420,13 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
         struct PartialCover { Cover cover; int last; double missing; };
         QVector<PartialCover> beam{{{{}, {}, 0}, -1, catalog::area(objective.target)}};
         const int maximumDepth = std::min(kCoverShapes, int(covers.front().placements.size()) - 1);
-        for (int depth = 0; depth < maximumDepth && !beam.isEmpty(); ++depth) {
+        for (int depth = 0; depth < maximumDepth && !beam.isEmpty() && !stopSearch(); ++depth) {
             QVector<PartialCover> next;
             for (const auto &partial : beam) {
-                for (int index = partial.last + 1; index < candidates.size(); ++index) {
-                    if (cancelled && cancelled())
-                        break;
+                for (int index = partial.last + 1; index < candidateCount && !stopSearch(); ++index) {
                     auto polygons = catalog::unite(partial.cover.polygons + candidates[index].polygons);
                     const double missing = catalog::area(catalog::subtract(objective.target, polygons));
+                    recordCheck();
                     if (missing >= partial.missing)
                         continue;
                     auto placements = partial.cover.placements;
@@ -4422,7 +4452,7 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
     });
     int checks = 0;
     for (const auto &cover : covers) {
-        if ((cancelled && cancelled()) || checks >= kMaximumChecks)
+        if (stopSearch() || checks >= kMaximumChecks)
             break;
         ++checks;
         if (acceptable(cover.polygons, objective)) {
@@ -4432,6 +4462,7 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
                 break;
             result.fill.placements.clear();
         }
+        recordCheck();
         nearCovers.push_back(cover);
     }
     int repairChecks = 0;
@@ -4443,18 +4474,19 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
                 : left.placements.size() < right.placements.size();
         });
         for (const auto &cover : nearCovers) {
-            if ((cancelled && cancelled()) || repairChecks >= kRepairChecks || objective.evaluations >= repairBudget)
+            if (stopSearch() || repairChecks >= kRepairChecks || objective.evaluations >= repairBudget)
                 break;
             ++repairChecks;
             QVector<Piece> pieces;
             for (const auto &placement : cover.placements)
                 pieces.push_back(makePiece(primitiveFor(placement.shapeId, primitives), placement.transform));
             objective.evaluationLimit = std::min(repairBudget, objective.evaluations + kRepairEvaluations);
-            correctJointCorners(&pieces, objective, primitives, cancelled);
+            correctJointCorners(&pieces, objective, primitives, stopSearch);
             if (!acceptable(support(pieces), objective))
-                refit(&pieces, objective, primitives, cancelled);
+                refit(&pieces, objective, primitives, stopSearch);
             if (acceptableGeometry(support(pieces), objective) && !acceptable(support(pieces), objective))
-                repairBoundaryDefects(&pieces, objective, primitives, cancelled, repairChecks - 1);
+                repairBoundaryDefects(&pieces, objective, primitives, stopSearch,
+                    options.timeBudgetMilliseconds == 0, repairChecks - 1);
             if (!acceptable(support(pieces), objective))
                 continue;
             for (const auto &piece : pieces)
@@ -4467,26 +4499,31 @@ catalog::FillResult selectWholeShapeCover(const catalog::Region &region,
     }
     result.diagnostics.insert(QStringLiteral("wholeShapeSearch"), QJsonObject{
         {QStringLiteral("candidates"), candidates.size()}, {QStringLiteral("screened"), screened},
+        {QStringLiteral("measuredChecks"), completedChecks},
+        {QStringLiteral("timeBudgetMilliseconds"), timing.budgetMilliseconds()},
+        {QStringLiteral("deadlineReached"), deadlineReached},
         {QStringLiteral("geometryCovers"), covers.size()}, {QStringLiteral("verifiedTrials"), checks},
         {QStringLiteral("repairTrials"), repairChecks}, {QStringLiteral("repairEvaluations"), objective.evaluations},
         {QStringLiteral("jointCornerCorrections"), objective.jointCornerCorrections}});
+    result.diagnostics.insert(QStringLiteral("boundaryRepairTimings"), objective.boundaryRepairTimings);
 
     return result;
 }
 
-static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
+static catalog::FillResult solveRefinement(const PenFillRequest &request,
                                const QVector<catalog::Primitive> &primitives,
                                const FillOptions &options,
                                const std::function<bool()> &userCancelled,
-                               const std::function<void(int, double, double)> &progress) {
+                               const std::function<void(int, double, double)> &progress,
+                               SearchTiming &timing) {
     catalog::FillResult result;
-    QElapsedTimer searchTimer;
-    searchTimer.start();
-    int timeBudget = options.timeBudgetMilliseconds;
+    WorkTiming workTiming(timing.automatic(), kWorkReportInterval);
     bool deadlineReached = false;
     bool searchStarted = false;
     const std::function<bool()> cancelled = [&] {
-        deadlineReached = searchStarted && timeBudget > 0 && searchTimer.elapsed() >= timeBudget;
+        deadlineReached = searchStarted && (timing.explicitDeadlineReached()
+            || ((!options.adaptiveBudget || workTiming.calibrated()) && timing.deadlineReached())
+            || (!options.adaptiveBudget && workTiming.deadlineReached()));
 
         return stopped(userCancelled) || deadlineReached;
     };
@@ -4516,20 +4553,33 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
             objective.targetMetrics.components, options.initialPlacements.size(), options.evaluationBudget);
         int activeBudget = options.adaptiveBudget ? budget.initialEvaluations : options.evaluationBudget;
         const int maximumBudget = options.adaptiveBudget ? budget.maximumEvaluations : options.evaluationBudget;
-        if (options.adaptiveBudget && timeBudget == 0)
-            timeBudget = budget.milliseconds;
         bool optimumReached = false;
         objective.evaluationLimit = stageLimit(activeBudget, WorkStage::Recognition);
         const auto recognitionCatalog = wholeRegionCatalog(objective, primitives);
         int currentCount = 0;
         int reportedEvaluations = 0;
+        int timedWorkStart = 0;
+        bool gpuRankingWasDisabled = false;
+        const auto observeWork = [&] {
+            if (timing.automatic() && objective.gpuRankingDisabled && !gpuRankingWasDisabled) {
+                gpuRankingWasDisabled = true;
+                timedWorkStart = objective.evaluations;
+                workTiming = WorkTiming(true, kWorkReportInterval);
+            }
+            if (workTiming.observe(objective.evaluations - timedWorkStart, maximumBudget - timedWorkStart)
+                && options.adaptiveBudget) {
+                timing.extendEstimate(workTiming.remainingMilliseconds());
+            }
+        };
         objective.workProgress = [&](int evaluated) {
+            observeWork();
             reportedEvaluations = std::max(reportedEvaluations, evaluated);
             if (options.workProgress) {
                 options.workProgress(currentCount, reportedEvaluations, options.evaluationBudget);
             }
         };
         const auto stopWork = [&] {
+            observeWork();
             return optimumReached || stopped(cancelled) || objective.evaluations >= objective.evaluationLimit;
         };
         QJsonObject stageWork;
@@ -4679,7 +4729,7 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
             && boundaryNeedsRepair(reductionStateFor(support(pieces), objective), objective)) {
             objective.evaluationLimit = std::min(stageLimit(activeBudget, WorkStage::Repair) / 2,
                 objective.evaluations + kBoundaryRepairChunk);
-            repairBoundaryDefects(&pieces, objective, primitives, stopWork, 0);
+            repairBoundaryDefects(&pieces, objective, primitives, stopWork, timing.automatic(), 0);
             report();
             recordTime(QStringLiteral("initialBoundaryRepair"));
             finishStage(QStringLiteral("initialBoundaryRepair"));
@@ -4910,7 +4960,7 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
                 if (!stopWork() && acceptableGeometry(state.coverage, objective) && boundaryNeedsRepair(state, objective)) {
                     objective.evaluationLimit = objective.evaluations
                         + (roundLimit - objective.evaluations) / 2;
-                    repairBoundaryDefects(&pieces, objective, primitives, stopWork, roundIndex);
+                    repairBoundaryDefects(&pieces, objective, primitives, stopWork, timing.automatic(), roundIndex);
                     report();
                     objective.evaluationLimit = roundLimit;
                 }
@@ -4948,7 +4998,8 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
             {QStringLiteral("complexity"), budget.complexity},
             {QStringLiteral("initialEvaluations"), budget.initialEvaluations},
             {QStringLiteral("maximumEvaluations"), maximumBudget},
-            {QStringLiteral("timeBudgetMilliseconds"), timeBudget},
+            {QStringLiteral("timeBudgetMilliseconds"), timing.budgetMilliseconds()},
+            {QStringLiteral("refinementEstimateMilliseconds"), workTiming.budgetMilliseconds()},
             {QStringLiteral("deadlineReached"), deadlineReached},
             {QStringLiteral("rounds"), rounds},
             {QStringLiteral("stopReason"), stopped(userCancelled) ? QStringLiteral("cancelled")
@@ -4961,6 +5012,7 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
         result.diagnostics.insert(QStringLiteral("missingInteriorArea"), catalog::area(missingInterior));
         result.diagnostics.insert(QStringLiteral("smallSupportRemovals"), objective.smallSupportRemovals);
         result.diagnostics.insert(QStringLiteral("interiorRepair"), objective.interiorRepairDiagnostics);
+        result.diagnostics.insert(QStringLiteral("boundaryRepairTimings"), objective.boundaryRepairTimings);
         result.diagnostics.insert(QStringLiteral("stageWork"), stageWork);
         result.diagnostics.insert(QStringLiteral("approximateReductions"), objective.approximateReductions);
         result.diagnostics.insert(QStringLiteral("exactReductions"), objective.exactReductions);
@@ -5148,6 +5200,7 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
     }
     result.diagnostics.insert(QStringLiteral("retainedAfterError"),
         !result.fill.error.isEmpty() && !result.fill.placements.isEmpty());
+    result.fill.timedOut = deadlineReached;
     result.diagnostics.insert(QStringLiteral("stageMilliseconds"), timings);
 
     return result;
@@ -5156,10 +5209,18 @@ static catalog::FillResult fillInObservationUnits(const PenFillRequest &request,
 catalog::FillResult fillRegion(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
     const FillOptions &options, const std::function<bool()> &cancelled,
     const std::function<void(int, double, double)> &progress) {
-    return fitInObservationUnits(request, primitives, options, cancelled, progress,
+    SearchTiming timing(options.timeBudgetMilliseconds);
+
+    return refineRegion(request, primitives, options, cancelled, progress, timing);
+}
+
+catalog::FillResult refineRegion(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
+    const FillOptions &options, const std::function<bool()> &cancelled,
+    const std::function<void(int, double, double)> &progress, SearchTiming &timing) {
+    return fitInObservationUnits(request, primitives, options, cancelled, progress, timing,
         [&](const PenFillRequest &workingRequest, const FillOptions &workingOptions,
             const std::function<void(int, double, double)> &workingProgress) {
-            return fillInObservationUnits(workingRequest, primitives, workingOptions, cancelled, workingProgress);
+            return solveRefinement(workingRequest, primitives, workingOptions, cancelled, workingProgress, timing);
         });
 }
 
