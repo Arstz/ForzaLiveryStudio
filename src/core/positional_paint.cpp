@@ -198,6 +198,18 @@ LiveryPaintState decodePositionalPaint(const QByteArray &block, const QString &g
     return state;
 }
 
+std::optional<quint32> positionalLiveryOverlaySelector(const LiveryPaintState &paint) {
+    const auto *body = paint.find(kBodyPaint);
+    const auto &source = paint.positionalSource;
+    if (body == nullptr || body->finish != 0 || body->manufacturerSelector == kCustomColorSelector) return std::nullopt;
+    if (!paint.manufacturerGame.isEmpty() || !validPaintBlock(source)) return body->manufacturerSelector;
+    if (paint.game == QStringLiteral("FH5") && source.back() != '\0') return std::nullopt;
+    const auto overlay = decodeRecord(source.mid(1 + kLiveryOverlaySlot * kRecordSize, kRecordSize), kLegacyLiveryOverlay);
+
+    return overlay.finish == 0 && overlay.manufacturerSelector != kCustomColorSelector
+        ? std::optional<quint32>(overlay.manufacturerSelector) : std::nullopt;
+}
+
 QByteArray encodePositionalPaint(const Project &project, int recordCount, const QString &game) {
     const auto projected = manufacturerPaintForGame(project.liveryPaint, project.carId, game);
     const auto &state = projected ? *projected : project.liveryPaint;

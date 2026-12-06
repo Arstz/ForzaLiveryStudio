@@ -240,6 +240,10 @@ inline constexpr std::array<quint64, 11> kLiveryPanels = {
     0xE00DFA3E6A20AA2CULL,
 };
 
+inline constexpr bool isFactoryLiveryBinding(quint64 hash) {
+    return hash == kLegacyLiveryOverlay || contains(kLiveryPanels, hash);
+}
+
 } // namespace binding
 
 namespace parameter {

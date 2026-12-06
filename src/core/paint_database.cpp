@@ -1,5 +1,6 @@
 #include "paint_database.h"
 
+#include "manufacturer_colors.h"
 #include "material_hashes.h"
 
 #include <QCoreApplication>
@@ -92,18 +93,13 @@ QColor nativeColor(const QJsonArray &rgb) {
     return QColor::fromRgbF(channel(rgb[0].toDouble()), channel(rgb[1].toDouble()), channel(rgb[2].toDouble()));
 }
 
-qsizetype stripePanelIndex(const QString &name) {
-    const QString prefix = QStringLiteral("Stripes");
-    if (name.compare(prefix, Qt::CaseInsensitive) == 0) return 0;
-    if (name.size() == prefix.size() + 1 && name.startsWith(prefix, Qt::CaseInsensitive)) {
-        const int suffix = name.back().digitValue();
-        if (suffix >= 0) return suffix + 1;
-    }
+QJsonArray materialRgb(const QJsonObject &materials, const QJsonObject &entry, const QJsonArray &rgb) {
+    const auto color = materials.value(entry.value(QStringLiteral("name")).toString().toLower()).toArray();
 
-    return -1;
+    return color.size() == 3 ? color : rgb;
 }
 
-QVector<QColor> stripeColors(const QJsonArray &entries, const QColor &bodyColor) {
+QVector<QColor> stripeColors(const QJsonArray &entries, const QColor &bodyColor, const QJsonObject &materials) {
     QVector<QColor> colors;
     for (const QJsonValue &value : entries) {
         const QJsonObject entry = value.toObject();
@@ -113,11 +109,12 @@ QVector<QColor> stripeColors(const QJsonArray &entries, const QColor &bodyColor)
         if (!hasVisibleManufacturerPaint(entry)) continue;
         if ((mask & material_hashes::binding::kLegacyLiveryOverlay) == 0
             && std::none_of(materialSlots.cbegin(), materialSlots.cend(), [](const QJsonValue &slot) {
-                return stripePanelIndex(slot.toString()) >= 0;
+                return manufacturerStripeBinding(slot.toString()) != 0;
             })) continue;
 
-        const QColor color = nativeColor(rgb);
-        if (color.rgb() != bodyColor.rgb() && !colors.contains(color)) colors.push_back(color);
+        if (nativeColor(rgb).rgb() == bodyColor.rgb()) continue;
+        const QColor color = nativeColor(materialRgb(materials, entry, rgb));
+        if (!colors.contains(color)) colors.push_back(color);
     }
 
     return colors;
@@ -165,23 +162,23 @@ QVector<quint64> stripeDependentSlots(const QSet<QString> &namedSlots, bool posi
     for (quint64 hash : {kManufacturerWingPlane, kManufacturerWingStruts}) {
         if (namedSlots.contains(slotToken(hash))) result.push_back(hash);
     }
-    QVector<bool> panels(kLiveryPanels.size(), false);
+    QSet<quint64> panels;
     for (const QString &name : namedSlots) {
-        const qsizetype index = stripePanelIndex(name);
-        if (index >= 0) panels[index] = true;
+        panels.insert(manufacturerStripeBinding(name));
     }
-    for (qsizetype index = 0; index < panels.size(); ++index) {
-        if (panels[index]) result.push_back(kLiveryPanels[index]);
+    for (quint64 hash : kLiveryPanels) {
+        if (panels.contains(hash)) result.push_back(hash);
     }
 
     return result;
 }
 
-std::optional<ManufacturerPaintPreset> selectedBodyStripe(const LiveryPaintState &paint, int carId) {
+std::optional<ManufacturerPaintPreset> selectedBodyStripe(const LiveryPaintState &paint, int carId,
+                                                         ManufacturerPaintColorSource colorSource) {
     const auto *body = paint.find(kBodyPaint);
     if (body == nullptr || body->finish != 0 || body->manufacturerSelector == 0xffffffffu) return std::nullopt;
     const QString &game = paint.manufacturerGame.isEmpty() ? paint.game : paint.manufacturerGame;
-    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false);
+    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false, colorSource);
     const auto selected = std::find_if(presets.cbegin(), presets.cend(), [body](const ManufacturerPaintPreset &preset) {
         return preset.index == static_cast<int>(body->manufacturerSelector) && !preset.dependentSlots.isEmpty();
     });
@@ -210,15 +207,20 @@ QJsonArray manufacturerPaletteColors(const QString &game, int carId) {
         .value(QString::number(carId)).toObject().value(QStringLiteral("colors")).toArray();
 }
 
-bool hasVisibleManufacturerPaint(const QJsonObject &entry) {
-    const QString name = entry.value(QStringLiteral("name")).toString().toLower();
-
-    return entry.value(QStringLiteral("rgb")).toArray().size() == 3
-        && !name.isEmpty() && name != QStringLiteral("nodraw") && name != QStringLiteral("nostripe");
+QJsonObject manufacturerMaterialColors(const QString &game) {
+    return gamePaintDatabase(game).value(QStringLiteral("manufacturer_material_colors")).toObject();
 }
 
-QVector<ManufacturerPaintPreset> manufacturerPaintPresets(const QString &game, int carId, quint64 slot, bool secondary) {
+bool hasVisibleManufacturerPaint(const QJsonObject &entry) {
+    return entry.value(QStringLiteral("rgb")).toArray().size() == 3
+        && hasVisibleManufacturerPaintName(entry.value(QStringLiteral("name")).toString());
+}
+
+QVector<ManufacturerPaintPreset> manufacturerPaintPresets(
+    const QString &game, int carId, quint64 slot, bool secondary, ManufacturerPaintColorSource colorSource) {
     const QJsonArray colors = manufacturerPaletteColors(game, carId);
+    const QJsonObject materials = colorSource == ManufacturerPaintColorSource::Material
+        ? manufacturerMaterialColors(game) : QJsonObject{};
     const QString namedToken = slotToken(slot);
     const QString token = namedToken.isEmpty() ? QStringLiteral("Body") : namedToken;
     const auto &bindings = material_hashes::binding::kPositionalPaintSlots;
@@ -244,8 +246,9 @@ QVector<ManufacturerPaintPreset> manufacturerPaintPresets(const QString &game, i
                 break;
             }
         }
-        QJsonArray rgb = chosen.value(QStringLiteral("rgb")).toArray();
+        const QJsonArray paletteRgb = chosen.value(QStringLiteral("rgb")).toArray();
         const QJsonArray overrides = color.value(QStringLiteral("color_overrides")).toArray();
+        QJsonArray rgb = paletteRgb;
         const int channel = secondary ? 1 : 0;
         if (channel < overrides.size()) {
             const QJsonObject overrideColor = overrides[channel].toObject();
@@ -258,9 +261,10 @@ QVector<ManufacturerPaintPreset> manufacturerPaintPresets(const QString &game, i
         QString name = chosen.value(QStringLiteral("name")).toString();
         if (name.isEmpty()) name = QStringLiteral("Manufacturer %1").arg(index + 1);
         const QColor bodyColor = nativeColor(rgb);
+        const QColor displayColor = rgb == paletteRgb ? nativeColor(materialRgb(materials, chosen, rgb)) : bodyColor;
         QVector<QColor> stripes;
         if (bodyPrimary) {
-            stripes = stripeColors(entries, bodyColor);
+            stripes = stripeColors(entries, bodyColor, materials);
             if (!positional) {
                 for (const QJsonValue &entry : entries) {
                     for (const QJsonValue &slotName : entry.toObject().value(QStringLiteral("material_slots")).toArray()) {
@@ -269,7 +273,7 @@ QVector<ManufacturerPaintPreset> manufacturerPaintPresets(const QString &game, i
                 }
             }
         }
-        result.push_back({std::move(name), bodyColor, std::move(stripes), {}, index});
+        result.push_back({std::move(name), displayColor, std::move(stripes), {}, index});
     }
     if (bodyPrimary) {
         const auto dependentSlots = stripeDependentSlots(namedSlots, positional);
@@ -295,7 +299,7 @@ bool releaseManufacturerStripePaint(LiveryPaintState &paint, int carId, quint64 
     if (!material_hashes::contains(kDefaultCarPaintGroups, editedSlot)
         && !material_hashes::contains(kLiveryPanels, editedSlot)
         && editedSlot != kManufacturerWingPlane && editedSlot != kManufacturerWingStruts) return false;
-    const auto striped = selectedBodyStripe(paint, carId);
+    const auto striped = selectedBodyStripe(paint, carId, ManufacturerPaintColorSource::Material);
     if (!striped || !striped->dependentSlots.contains(editedSlot)) return false;
     const QColor color = striped->color;
     const LiveryPaintColor matte{true, {static_cast<quint8>(color.blue()), static_cast<quint8>(color.green()),
@@ -316,9 +320,9 @@ bool releaseManufacturerStripePaint(LiveryPaintState &paint, int carId, quint64 
 
 std::optional<LiveryPaintState> manufacturerPaintForGame(const LiveryPaintState &paint, int carId, const QString &game) {
     if (paint.manufacturerGame.isEmpty() || paint.manufacturerGame == game) return std::nullopt;
-    const auto striped = selectedBodyStripe(paint, carId);
+    const auto striped = selectedBodyStripe(paint, carId, ManufacturerPaintColorSource::Palette);
     if (!striped) return std::nullopt;
-    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false);
+    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false, ManufacturerPaintColorSource::Palette);
     const ManufacturerPaintPreset *equivalent = nullptr;
     for (const auto &preset : presets) {
         if (preset.dependentSlots.isEmpty() || !sameStripeColors(preset, *striped)) continue;

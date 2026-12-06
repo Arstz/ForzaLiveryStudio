@@ -4,6 +4,7 @@
 #include "material_hashes.h"
 #include "model_material.h"
 #include "paint_database.h"
+#include "positional_paint.h"
 #include "region_fill.h"
 
 #include <QDebug>
@@ -918,6 +919,7 @@ bool isBodyPaintMesh(const fls::CarMesh &mesh) {
     return !usesLegacyMetalBlend(mesh) && !usesManufacturerLivery(mesh)
         && !isWheelPaintBinding(mesh.paintMaterialHash) && !isWheelModelMesh(mesh)
         && (isBodyPaintMaterial(mesh.materialName)
+        || fls::material_hashes::binding::isFactoryLiveryBinding(mesh.paintMaterialHash)
         || fls::material_hashes::contains(
             fls::material_hashes::binding::kDefaultCarPaintGroups,
             mesh.paintMaterialHash));
@@ -1547,33 +1549,42 @@ enum CarPartType {
     kSideSkirtsPart = 37,
 };
 
+quint64 panelPaintHash(const fls::CarMesh &mesh, const QString &partIdentity, int colorLayer) {
+    using namespace fls::material_hashes::binding;
+    if (isSpoilerMesh(mesh.name) || isSpoilerMesh(mesh.sourceModelPath)) {
+        return kWingPaintGroups[colorLayer];
+    }
+    if (mesh.carPartType == kHoodPart || partIdentity.contains(QStringLiteral("hood"))) {
+        return kHoodPaintGroups[colorLayer];
+    }
+    if (partIdentity.contains(QStringLiteral("mirror"))) {
+        return kMirrorPaintGroups[colorLayer];
+    }
+
+    return kBodyPaintGroups[colorLayer];
+}
+
 quint64 fallbackPaintHash(const fls::CarMesh &mesh) {
+    using namespace fls::material_hashes::binding;
+    if (isFactoryLiveryBinding(mesh.paintMaterialHash)) {
+        return panelPaintHash(mesh, mesh.name.toLower() + QLatin1Char('|') + mesh.sourceModelPath.toLower(), 0);
+    }
     const QString materialIdentity =
         mesh.name.toLower() + QLatin1Char('|') + mesh.materialName.toLower();
     const QString partIdentity =
         materialIdentity + QLatin1Char('|') + mesh.sourceModelPath.toLower();
     if (isWindowGlassMaterial(mesh)) {
-        return fls::material_hashes::binding::kWindowGlass;
+        return kWindowGlass;
     }
     if (materialIdentity.contains(QStringLiteral("caliper"))
         || materialIdentity.contains(QStringLiteral("brakepad"))
         || materialIdentity.contains(QStringLiteral("brake_pad"))) {
-        return fls::material_hashes::binding::kBrakeCaliper;
+        return kBrakeCaliper;
     }
     if (isBodyPaintMaterial(mesh.materialName)) {
         const int colorLayer = materialIdentity.contains(QStringLiteral("tertiary"))
             ? 2 : materialIdentity.contains(QStringLiteral("secondary")) ? 1 : 0;
-        if (isSpoilerMesh(mesh.name) || isSpoilerMesh(mesh.sourceModelPath)) {
-            return fls::material_hashes::binding::kWingPaintGroups[colorLayer];
-        }
-        if (mesh.carPartType == kHoodPart
-            || partIdentity.contains(QStringLiteral("hood"))) {
-            return fls::material_hashes::binding::kHoodPaintGroups[colorLayer];
-        }
-        if (partIdentity.contains(QStringLiteral("mirror"))) {
-            return fls::material_hashes::binding::kMirrorPaintGroups[colorLayer];
-        }
-        return fls::material_hashes::binding::kBodyPaintGroups[colorLayer];
+        return panelPaintHash(mesh, partIdentity, colorLayer);
     }
     return 0;
 }
@@ -1718,6 +1729,15 @@ std::vector<quint64> paintMaterialHashes(const fls::CarMesh &mesh, bool cockpitO
 bool hasSelectedPaint(const fls::LiveryPaintMaterial &paint) {
     return paint.primary.enabled || paint.secondary.enabled
         || paint.manufacturerSelector != 0xffffffffu;
+}
+
+const std::array<float, 3> *manufacturerStripeColor(const fls::ManufacturerColorPalette *palette,
+                                                     quint32 selector, quint64 binding) {
+    const auto *color = palette != nullptr ? palette->find(selector) : nullptr;
+    if (color == nullptr) return nullptr;
+    const auto stripe = color->stripeColors.constFind(binding);
+
+    return stripe != color->stripeColors.cend() ? &stripe.value() : nullptr;
 }
 
 std::optional<fls::LiveryPaintMaterial> resolvePaint(
@@ -3273,6 +3293,9 @@ void CarModelRenderer::uploadModel(const fls::CarModel &model, int lodIndex,
         buffers->allowedSides = cockpitOnly ? 0 : renderedLiverySidesForMesh(mesh);
         buffers->applyLivery = buffers->allowedSides != 0;
         buffers->manufacturerLivery = manufacturerLivery;
+        if (buffers->bodyPaint && fls::material_hashes::binding::isFactoryLiveryBinding(mesh.paintMaterialHash)) {
+            buffers->stripeBinding = mesh.paintMaterialHash;
+        }
         buffers->paintMaterialHashes = paintMaterialHashes(mesh, cockpitOnly);
         if (mesh.material) {
             buffers->hasMaterialColor = mesh.material->hasBaseColor;
@@ -3472,7 +3495,7 @@ void CarModelRenderer::uploadModel(const fls::CarModel &model, int lodIndex,
         if (windowGlass && buffers->alpha >= 0.995f) {
             buffers->alpha = 0.42f;
         }
-        buffers->translucent = buffers->alpha < 0.995f
+        buffers->translucent = buffers->alpha < 0.995f || (buffers->stripeBinding != 0 && buffers->alphaTexture != 0)
             || (buffers->opacityCutout && (buffers->alphaTexture != 0
                 || (buffers->diffuseAlpha && (buffers->diffuseTexture != 0 || buffers->manufacturerLivery))));
         buffers->normalAlphaCoverage = !buffers->translucent && !buffers->glassSurface
@@ -3851,6 +3874,10 @@ void CarModelRenderer::render(
         : paintState->manufacturerGame != QStringLiteral("FH6"));
     const QString referenceGame = QStringLiteral("FH6");
     const QString paintGame = paintState != nullptr && !paintState->game.isEmpty() ? paintState->game : referenceGame;
+    using namespace fls::material_hashes::binding;
+    const auto overlaySelector = paintState != nullptr ? fls::positionalLiveryOverlaySelector(*paintState) : std::nullopt;
+    const auto *legacyStripeColor = overlaySelector
+        ? manufacturerStripeColor(manufacturerColors, *overlaySelector, kLegacyLiveryOverlay) : nullptr;
     bool liveryCustomPainted = false;
     QVector3D liveryPrimaryColor = fallbackColor;
     struct PaintedPanel {
@@ -3864,12 +3891,11 @@ void CarModelRenderer::render(
         int bestPrimary = 0;
         for (const std::unique_ptr<MeshBuffers> &meshPtr : meshes_) {
             const MeshBuffers &m = *meshPtr;
-            if (!partVisible(m.carPartType, m.stockPart, m.partOptionIds)) {
+            if (!m.bodyPaint || m.stripeBinding != 0 || !partVisible(m.carPartType, m.stockPart, m.partOptionIds)) {
                 continue;
             }
             const std::optional<fls::LiveryPaintMaterial> resolvedPaint =
-                m.bodyPaint ? resolvePaint(paintState, m.paintMaterialHashes)
-                            : std::nullopt;
+                resolvePaint(paintState, m.paintMaterialHashes);
             const fls::LiveryPaintMaterial *paint = resolvedPaint
                 ? &*resolvedPaint : nullptr;
             if (paint == nullptr || !paint->primary.enabled
@@ -3892,16 +3918,18 @@ void CarModelRenderer::render(
         }
     }
 
-    const auto *bodyPaint = paintState != nullptr ? paintState->find(fls::material_hashes::binding::kBodyPaint) : nullptr;
-    const quint32 manufacturerSelector = bodyPaint != nullptr && bodyPaint->manufacturerSelector != 0xffffffffu
-        ? bodyPaint->manufacturerSelector : 0;
+    const bool stockPaint = paintState == nullptr || paintState->find(kBodyPaint) == nullptr;
+    const quint32 artworkSelector = overlaySelector.value_or(stockPaint ? 0 : 0xffffffffu);
     const GLuint manufacturerLiveryTexture =
-        !liveryCustomPainted && manufacturerSelector < static_cast<quint32>(manufacturerLiveryTextures_.size())
-        ? manufacturerLiveryTextures_[manufacturerSelector] : 0;
+        !liveryCustomPainted && artworkSelector < static_cast<quint32>(manufacturerLiveryTextures_.size())
+        ? manufacturerLiveryTextures_[artworkSelector] : 0;
     const QMatrix4x4 viewProjection = projection * view;
     const auto drawMesh = [&](MeshBuffers &mesh) {
         if (mesh.manufacturerLivery && manufacturerLiveryTexture == 0) return;
         const GLuint diffuseTexture = mesh.manufacturerLivery ? manufacturerLiveryTexture : mesh.diffuseTexture;
+        if (mesh.stripeBinding != 0 && mesh.opacityCutout && mesh.alphaTexture == 0
+            && (!mesh.diffuseAlpha || diffuseTexture == 0)) return;
+
         QVector3D primary = mesh.hasMaterialColor
             ? mesh.materialColor
             : (mesh.bodyPaint ? fallbackColor : kDefaultMaterialColor);
@@ -3927,22 +3955,29 @@ void CarModelRenderer::render(
         float gloss = mesh.gloss;
         float metallic = mesh.metallic;
         float manufacturerFlake = 0.0f;
+        const auto *stripePaint = paintState != nullptr && mesh.stripeBinding != 0
+            && mesh.stripeBinding != kLegacyLiveryOverlay ? paintState->find(mesh.stripeBinding) : nullptr;
+        const auto *stripeColor = mesh.stripeBinding == kLegacyLiveryOverlay ? legacyStripeColor
+            : stripePaint != nullptr && stripePaint->finish == 0
+                ? manufacturerStripeColor(manufacturerColors, stripePaint->manufacturerSelector, mesh.stripeBinding)
+                : nullptr;
+        const bool customStripe = stripePaint != nullptr && stripePaint->primary.enabled;
         const std::optional<fls::LiveryPaintMaterial> resolvedPaint =
-            resolvePaint(paintState, mesh.paintMaterialHashes);
-        const fls::LiveryPaintMaterial *paint = resolvedPaint
-            ? &*resolvedPaint : nullptr;
-        const bool replacePaintTexture = mesh.paintColorTexture && ((mesh.bodyPaint && liveryCustomPainted)
+            !customStripe && stripeColor == nullptr ? resolvePaint(paintState, mesh.paintMaterialHashes) : std::nullopt;
+        const fls::LiveryPaintMaterial *paint = customStripe ? stripePaint : resolvedPaint ? &*resolvedPaint : nullptr;
+        const bool replacePaintTexture = mesh.paintColorTexture && (stripeColor != nullptr
+            || (mesh.bodyPaint && liveryCustomPainted)
             || (paint != nullptr && (hasSelectedPaint(*paint) || paint->finish != 0)));
         if (mesh.paintColorTexture && mesh.diffuseTexture != 0 && !replacePaintTexture) {
             primary = secondary = mesh.materialColor;
         }
         const fls::ManufacturerColor *manufacturerColor =
-            paint != nullptr && manufacturerColors != nullptr
+            !customStripe && paint != nullptr && manufacturerColors != nullptr
                 && (positionalPaint || !paint->primary.enabled)
             ? manufacturerColors->find(paint->manufacturerSelector)
             : nullptr;
         const bool hasSelectedFinish = paint != nullptr && paint->finish != 0;
-        const int effectiveFinishCode = mesh.windowGlass
+        const int effectiveFinishCode = mesh.windowGlass || (stripeColor != nullptr && !customStripe)
             || (positionalPaint && paint != nullptr && paint->manufacturerSelector != 0xffffffffu) ? 0
             : hasSelectedFinish
                 ? static_cast<int>(paint->finish)
@@ -3976,7 +4011,10 @@ void CarModelRenderer::render(
                 }
             }
         }
-        if (paint != nullptr && (!positionalPaint || paint->manufacturerSelector == 0xffffffffu)) {
+        if (stripeColor != nullptr) {
+            primary = secondary = displayColor(*stripeColor);
+        }
+        if (paint != nullptr && (customStripe || !positionalPaint || paint->manufacturerSelector == 0xffffffffu)) {
             if (paint->primary.enabled) {
                 primary = decodedColor(paint->primary);
             }

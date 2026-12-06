@@ -88,6 +88,7 @@ private:
         bool normalAlphaCoverage = false;
         float alpha = 1.0f;
         std::vector<quint64> paintMaterialHashes;
+        quint64 stripeBinding = 0;
         bool hasMaterialColor = false;
         bool authoredPaintSurface = false;
         bool diffuseAlpha = true;

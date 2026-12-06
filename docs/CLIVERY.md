@@ -266,9 +266,12 @@ Palette entries retain all section assignments and color overrides. Finish
 definitions use short material identities in `Material`; manufacturer entries
 use short color identities in `name`. Archive metadata and texture references
 are omitted from the catalog.
-`tools/append_manufacturer_palettes.py` populates these records from car archives;
+The per-title `manufacturer_material_colors` table stores linear RGB derived
+from resolved paint materials for swatches and preview rendering. The native
+palette continues to provide selector order and cross-title matching.
+`tools/append_manufacturer_palettes.py` populates the native palettes from car archives;
 repeat its `--game` argument to import multiple titles. Database regeneration
-preserves the appended native palettes.
+preserves native palettes and material color tables.
 
 The stream ends with:
 

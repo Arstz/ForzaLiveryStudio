@@ -21,10 +21,15 @@ struct ManufacturerPaintPreset {
     int index = -1;
 };
 
+enum class ManufacturerPaintColorSource { Material, Palette };
+
 QJsonObject gamePaintDatabase(const QString &game);
 QJsonArray manufacturerPaletteColors(const QString &game, int carId);
+QJsonObject manufacturerMaterialColors(const QString &game);
 bool hasVisibleManufacturerPaint(const QJsonObject &entry);
-QVector<ManufacturerPaintPreset> manufacturerPaintPresets(const QString &game, int carId, quint64 slot, bool secondary);
+QVector<ManufacturerPaintPreset> manufacturerPaintPresets(
+    const QString &game, int carId, quint64 slot, bool secondary,
+    ManufacturerPaintColorSource colorSource = ManufacturerPaintColorSource::Material);
 void applyManufacturerStripePaint(LiveryPaintState &paint, int carId, const QString &game, quint32 selector,
                                   const QVector<quint64> &dependentSlots);
 bool releaseManufacturerStripePaint(LiveryPaintState &paint, int carId, quint64 editedSlot);

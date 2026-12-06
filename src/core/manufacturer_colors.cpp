@@ -4,10 +4,14 @@
 #include "material_hashes.h"
 #include "model_bundle.h"
 
+#include <QFileInfo>
+#include <QJsonArray>
 #include <stdexcept>
 
 namespace fls {
 namespace {
+
+using namespace material_hashes::binding;
 
 class Cursor : public detail::BinaryCursor {
 public:
@@ -28,8 +32,19 @@ std::array<float, 3> readColor(Cursor &cursor) {
     return {cursor.f32(), cursor.f32(), cursor.f32()};
 }
 
-ManufacturerColorPalette decodePaletteBlob(const QByteArray &data,
-                                           quint8 blobVersionMajor,
+std::array<float, 3> materialColor(const QJsonObject &materials, const QString &name,
+                                  const std::array<float, 3> &paletteColor) {
+    const auto rgb = materials.value(name.toLower()).toArray();
+
+    return rgb.size() == 3
+        ? std::array<float, 3>{static_cast<float>(rgb[0].toDouble()),
+                               static_cast<float>(rgb[1].toDouble()),
+                               static_cast<float>(rgb[2].toDouble())}
+        : paletteColor;
+}
+
+ManufacturerColorPalette decodePaletteBlob(const QByteArray &data, const QJsonObject &materialColors,
+                                            quint8 blobVersionMajor,
                                            quint8 blobVersionMinor) {
     constexpr quint32 kMaxMaterialSlots = 256;
 
@@ -43,59 +58,53 @@ ManufacturerColorPalette decodePaletteBlob(const QByteArray &data,
         const quint32 entryCount = cursor.u8();
 
         ManufacturerColor color;
+        std::array<float, 3> palettePrimary{};
         color.enabled = entryCount > 0;
 
-        if (entryCount > 0) {
+        for (quint32 entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
+            QVector<quint64> stripeBindings;
             if (blobVersionMajor >= 2) {
                 const quint32 nameCount = cursor.u32();
                 if (nameCount > kMaxMaterialSlots) {
                     throw std::runtime_error(
                         "ManufacturerColors material-name list is too large");
                 }
-                color.materialSlots.reserve(static_cast<qsizetype>(nameCount));
                 for (quint32 i = 0; i < nameCount; ++i) {
-                    color.materialSlots.push_back(cursor.string8());
+                    const quint64 binding = manufacturerStripeBinding(cursor.string8());
+                    if (binding != 0) stripeBindings.push_back(binding);
                 }
-            } else if (blobVersionMinor >= 1) {
-                color.materialIndexMask = cursor.u32();
             } else {
-                color.materialIndexMask = cursor.u16();
+                const quint32 mask = blobVersionMinor >= 1 ? cursor.u32() : cursor.u16();
+                if ((mask & kLegacyLiveryOverlay) != 0) stripeBindings.push_back(kLegacyLiveryOverlay);
             }
 
-            color.primary = readColor(cursor);
-            color.materialPath = cursor.string8();
-        }
-
-        constexpr quint32 kLiveryMask = material_hashes::binding::kLegacyLiveryOverlay;
-        if ((color.materialIndexMask & kLiveryMask) != 0) {
-            color.liveryMaterialPath = color.materialPath;
-        }
-        for (quint32 entryIndex = 1; entryIndex < entryCount; ++entryIndex) {
-            quint32 materialMask = 0;
-            if (blobVersionMajor >= 2) {
-                const quint32 nameCount = cursor.u32();
-                for (quint32 i = 0; i < nameCount; ++i) {
-                    cursor.string8();
-                }
-            } else if (blobVersionMinor >= 1) {
-                materialMask = cursor.u32();
-            } else {
-                materialMask = cursor.u16();
+            const auto rgb = readColor(cursor);
+            const QString materialPath = cursor.string8();
+            const QString materialName = QFileInfo(QString(materialPath).replace(QLatin1Char('\\'), QLatin1Char('/')))
+                .completeBaseName();
+            const auto displayRgb = materialColor(materialColors, materialName, rgb);
+            if (entryIndex == 0) {
+                palettePrimary = rgb;
+                color.primary = displayRgb;
+                color.materialPath = materialPath;
             }
-            readColor(cursor);
-            QString materialPath = cursor.string8();
-            if (color.liveryMaterialPath.isEmpty() && (materialMask & kLiveryMask) != 0) {
-                color.liveryMaterialPath = std::move(materialPath);
+            if (!hasVisibleManufacturerPaintName(materialName)) continue;
+            for (quint64 binding : stripeBindings) {
+                if (!color.stripeColors.contains(binding)) color.stripeColors.insert(binding, displayRgb);
+                if (binding == kLegacyLiveryOverlay && color.liveryMaterialPath.isEmpty()) {
+                    color.liveryMaterialPath = materialPath;
+                }
             }
         }
 
         if (blobVersionMajor >= 2) {
-            cursor.u8();
-            color.primary = readColor(cursor);
-            cursor.u8();
-            const quint8 secondaryPresent = cursor.u8();
-            color.secondary = readColor(cursor);
-            color.secondaryEnabled = secondaryPresent != 0;
+            if (cursor.u8() != 0) {
+                const auto primary = readColor(cursor);
+                if (primary != palettePrimary) color.primary = primary;
+            }
+            color.secondaryEnabled = cursor.u8() != 0;
+            if (color.secondaryEnabled) color.secondary = readColor(cursor);
+            if (cursor.u8() != 0) readColor(cursor);
         }
 
         palette.colors.push_back(std::move(color));
@@ -114,7 +123,23 @@ const ManufacturerColor *ManufacturerColorPalette::find(quint32 selector) const 
     return &colors[selector];
 }
 
-ManufacturerColorPalette decodeManufacturerColors(const QByteArray &bytes) {
+quint64 manufacturerStripeBinding(const QString &name) {
+    const QString prefix = QStringLiteral("Stripes");
+    if (name.compare(prefix, Qt::CaseInsensitive) == 0) return kLiveryPanels.front();
+    if (name.size() == prefix.size() + 1 && name.startsWith(prefix, Qt::CaseInsensitive)) {
+        const int suffix = name.back().digitValue();
+        if (suffix >= 0) return kLiveryPanels[suffix + 1];
+    }
+
+    return 0;
+}
+
+bool hasVisibleManufacturerPaintName(const QString &name) {
+    return !name.isEmpty() && name.compare(QStringLiteral("nodraw"), Qt::CaseInsensitive) != 0
+        && name.compare(QStringLiteral("nostripe"), Qt::CaseInsensitive) != 0;
+}
+
+ManufacturerColorPalette decodeManufacturerColors(const QByteArray &bytes, const QJsonObject &materialColors) {
     const ModelBundle bundle = parseModelBundle(bytes);
     const std::vector<const BundleBlobRecord *> blobs =
         bundle.blobsWithTag(bundle_tags::ManufacturerColors);
@@ -123,7 +148,7 @@ ManufacturerColorPalette decodeManufacturerColors(const QByteArray &bytes) {
     }
 
     const BundleBlobRecord *blob = blobs.front();
-    return decodePaletteBlob(blob->data, blob->versionMajor, blob->versionMinor);
+    return decodePaletteBlob(blob->data, materialColors, blob->versionMajor, blob->versionMinor);
 }
 
 } // namespace fls

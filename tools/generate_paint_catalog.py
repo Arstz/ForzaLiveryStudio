@@ -65,9 +65,10 @@ def main():
     previous = json.loads(options.output.read_text(encoding="utf-8")) if options.output.exists() else {}
     games = {game: export_game(options.databases / name) for game, name in DATABASES.items()}
     for game, entry in games.items():
-        native = previous.get("games", {}).get(game, {}).get("manufacturer_palettes")
-        if native is not None:
-            entry["manufacturer_palettes"] = native
+        previous_game = previous.get("games", {}).get(game, {})
+        for key in ("manufacturer_palettes", "manufacturer_material_colors"):
+            if key in previous_game:
+                entry[key] = previous_game[key]
     catalog = {
         **previous,
         "version": 1,

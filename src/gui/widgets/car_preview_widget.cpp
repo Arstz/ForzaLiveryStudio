@@ -1075,10 +1075,6 @@ void resolveModelMaterials(
         }
     }
 
-    if (!includeTextures) {
-        return;
-    }
-
     struct PendingTexture {
         std::shared_ptr<fls::ModelMaterial> material;
         NativeTextureSlot slot = NativeTextureSlot::Unknown;
@@ -1113,8 +1109,10 @@ void resolveModelMaterials(
     QSet<const fls::ModelMaterial *> visited;
     for (std::vector<fls::CarMesh> *meshes : meshSets) {
         for (fls::CarMesh &mesh : *meshes) {
+            const bool factoryLivery = fls::material_hashes::binding::isFactoryLiveryBinding(mesh.paintMaterialHash);
             if (!mesh.material || visited.contains(mesh.material.get())
-                || (!mesh.material->useDiffuseTexture.has_value()
+                || (!includeTextures && !factoryLivery)
+                || (!factoryLivery && !mesh.material->useDiffuseTexture.has_value()
                     && mesh.materialName.startsWith(QStringLiteral("carPaint"), Qt::CaseInsensitive))) {
                 continue;
             }
@@ -1163,6 +1161,7 @@ void resolveModelMaterials(
                 if (slot == NativeTextureSlot::Unknown || assigned.contains(slot)) {
                     continue;
                 }
+                if (!includeTextures && slot != NativeTextureSlot::Alpha) continue;
                 if ((slot == NativeTextureSlot::Diffuse
                         && (!mesh.material->useDiffuseTexture.value_or(true)
                             || (legacySurface && legacySurface->manufacturerLivery)))
@@ -1265,14 +1264,15 @@ void resolveModelMaterials(
 }
 
 fls::ManufacturerColorPalette loadManufacturerColors(
-    const QString &carRoot, const QString &sourcePath, const fls::CarAssetIndex &assets) {
+    const QString &carRoot, const QString &sourcePath, const fls::CarAssetIndex &assets, const QString &game) {
     QMutexLocker lock(&materialCacheMutex());
     const QString palettePath = assets.resolve(QStringLiteral("ManufacturerColors.bin"), carRoot);
+    const auto materialColors = game.isEmpty() ? QJsonObject{} : fls::manufacturerMaterialColors(game);
     if (palettePath.isEmpty()) return {};
 
     fls::ManufacturerColorPalette palette;
     try {
-        palette = fls::decodeManufacturerColors(readLocalAsset(palettePath));
+        palette = fls::decodeManufacturerColors(readLocalAsset(palettePath), materialColors);
     } catch (const std::exception &) {
         return {};
     }
@@ -1473,7 +1473,7 @@ std::shared_ptr<PreparedCar> prepareCar(
     auto prepared = std::make_shared<PreparedCar>();
     prepared->model = std::move(model);
     prepared->wheels = std::move(wheelPreview);
-    prepared->manufacturerColors = loadManufacturerColors(carDir.absolutePath(), resourceSource, assets);
+    prepared->manufacturerColors = loadManufacturerColors(carDir.absolutePath(), resourceSource, assets, modelGame);
     if (loadCarTextures) {
         loadManufacturerLiveries(prepared->manufacturerColors, prepared->model, path, carDir.absolutePath(),
                                  assets, resourceSource);
