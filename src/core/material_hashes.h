@@ -50,6 +50,8 @@ inline constexpr quint64 kOverride9 = 0xBF98C33AA9332A0CULL;
 inline constexpr quint64 kWingEndPlates = 0xBCEA13C28AA26965ULL;
 inline constexpr quint64 kWingPlane = 0x6E3810972EA4DBF4ULL;
 inline constexpr quint64 kWingStruts = 0xB0C163FF8ADE48FDULL;
+inline constexpr quint64 kManufacturerWingPlane = 0xB963C2391A4EB883ULL;
+inline constexpr quint64 kManufacturerWingStruts = 0x4A7FF0B38CA8F1A0ULL;
 inline constexpr quint64 kTowHook = 0x471A5FA481625396ULL;
 
 inline constexpr std::array<quint64, 16> kPositionalPaintSlots = {

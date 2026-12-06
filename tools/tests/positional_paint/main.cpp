@@ -10,6 +10,7 @@
 
 #include <QtCore>
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 
@@ -197,6 +198,54 @@ void testColorModes() {
     require(!project.liveryPaint.defaultCarColorBgra(), "factory selection takes precedence over stored body color");
 }
 
+void testHorizon5StripeTail() {
+    auto project = authoredProject();
+    project.carId = 1654;
+    for (quint64 hash : kPositionalPaintSlots) {
+        if (!fls::material_hashes::contains(kDefaultCarPaintGroups, hash)) continue;
+        auto &material = project.liveryPaint.ensure(hash);
+        material.primary = {};
+        material.manufacturerSelector = 3;
+    }
+    const auto game = fls::ExportGameVersion::Horizon5;
+    const QByteArray stripeBlock = fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game));
+    require(stripeBlock.endsWith(QByteArray(2, '\0')), "authored FH5 stripe paint tail");
+    QByteArray suppressed = stripeBlock;
+    suppressed[suppressed.size() - 1] = '\x01';
+    project.liveryPaint = fls::decodePositionalPaint(suppressed, "FH5");
+    require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)) == stripeBlock,
+            "FH5 stripe export should repair only the tail, including when rims are painted");
+    project.liveryPaint.ensure(kBodyPaint).manufacturerSelector = 7;
+    require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)).back() == '\x01',
+            "solid manufacturer paint should retain the source tail");
+}
+
+void testStripePaletteFromModel() {
+    auto project = authoredProject();
+    auto &paint = project.liveryPaint;
+    paint.game = QStringLiteral("FH6");
+    project.carId = 1654;
+    const auto presets = fls::manufacturerPaintPresets(QStringLiteral("FH5"), project.carId, kBodyPaint, false);
+    const auto preset = std::find_if(presets.cbegin(), presets.cend(), [](const auto &color) { return color.index == 3; });
+    require(preset != presets.cend() && !preset->dependentSlots.isEmpty(), "FH5 model stripe preset missing");
+    const auto rimPaint = *paint.find(kRims);
+    fls::applyManufacturerStripePaint(paint, project.carId, QStringLiteral("FH5"), preset->index, preset->dependentSlots);
+    require(paint.game == QStringLiteral("FH6") && paint.manufacturerGame == QStringLiteral("FH5")
+        && *paint.find(kRims) == rimPaint, "changing manufacturer palette changed imported paint metadata");
+    const auto saved = fls::decodeProjectDocument(fls::encodeProjectDocument(project));
+    require(saved.liveryPaint == paint, "saved project lost the model palette");
+    const QByteArray positional = fls::positionalPaintBlock(
+        fls::encodeGameLiveryPayload(saved, fls::ExportGameVersion::Horizon5));
+    require(positional.endsWith(QByteArray(2, '\0'))
+        && fls::detail::readLeU32(positional, 1 + fls::kPositionalPaintRecordSize + 27) == 3,
+        "FH5 export lost the imported project's stripe overlay");
+    const auto fh6Paint = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(saved)).paint;
+    require(fh6Paint.find(kBodyPaint)->manufacturerSelector == 3
+        && fh6Paint.find(kLiveryPanels.front())->manufacturerSelector == 3, "FH6 export lost the equivalent stripe preset");
+    require(fls::releaseManufacturerStripePaint(paint, project.carId, kHoodPaint)
+        && paint.manufacturerGame.isEmpty() && paint.find(kBodyPaint)->finish == 3, "dependent edit kept the model stripe palette");
+}
+
 void prepare(const QString &source, const QString &output) {
     auto original = fls::importCLivery(source);
     require(original.carId == 368, "controlled sample car");
@@ -258,6 +307,8 @@ int main(int argc, char **argv) {
         testAuthored();
         testOpaqueFields();
         testColorModes();
+        testHorizon5StripeTail();
+        testStripePaletteFromModel();
         testPreservation(QDir(QStringLiteral(FLS_SOURCE_DIR)).filePath("tests"));
         if (app.arguments().size() == 4 && app.arguments()[1] == "--prepare") {
             prepare(app.arguments()[2], app.arguments()[3]);

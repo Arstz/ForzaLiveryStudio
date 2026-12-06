@@ -11,6 +11,8 @@
 #include "header_metadata_widget.h"
 #include "livery_codec.h"
 #include "livery_section_bar.h"
+#include "material_hashes.h"
+#include "paint_database.h"
 #include "perf_utils.h"
 #include "property_panel.h"
 #include "shapes_browser_widget.h"
@@ -142,7 +144,8 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
     }
     const CarRegistry &registry = sharedCarRegistry();
     const QString savedPartsGame = project.liveryCarParts ? project.liveryCarParts->game : QString();
-    const QString preferredGame = savedPartsGame.isEmpty() ? project.liveryPaint.game : savedPartsGame;
+    const QString savedModelGame = savedPartsGame.isEmpty() ? project.liveryPaint.manufacturerGame : savedPartsGame;
+    const QString preferredGame = savedModelGame.isEmpty() ? project.liveryPaint.game : savedModelGame;
     const QString modelName = registry.displayName(carId, preferredGame);
     const QString modelCode = registry.modelCode(carId, preferredGame);
 
@@ -181,8 +184,8 @@ void MainWindow::maybeAutoLoadCarForProject(bool replaceLoadedModel, bool offerG
             QStringLiteral("No car model matching \"%1\" found in the configured game folders").arg(modelCode), 4000);
         return;
     }
-    const auto savedSource = std::find_if(sources.cbegin(), sources.cend(), [&savedPartsGame](const auto &source) {
-        return source.game == savedPartsGame;
+    const auto savedSource = std::find_if(sources.cbegin(), sources.cend(), [&savedModelGame](const auto &source) {
+        return source.game == savedModelGame;
     });
     const auto source = savedSource != sources.cend() ? *savedSource : chooseCarModelSource(this, modelName, sources);
     if (!source.path.isEmpty()) {
@@ -593,11 +596,15 @@ void MainWindow::setTargetCarDialog() {
         }
     }
     const bool hadTargetCar = state_->project_.carId != 0;
+    auto &paint = state_->project_.liveryPaint;
+    const bool stripeReleased = !paint.manufacturerGame.isEmpty()
+        && fls::releaseManufacturerStripePaint(paint, state_->project_.carId, fls::material_hashes::binding::kBodyPaint);
     metadata.carId = static_cast<quint32>(carId);
     state_->project_.carId = carId;
     state_->project_.liveryCarParts.reset();
     state_->project_.sourceHeader.clear();
     state_->project_.headerMetadata = std::move(metadata);
+    if (stripeReleased) state_->noteProjectPaintChanged();
     if (!hadTargetCar && fls::detail::normalizeMotorsport2Sections(state_->project_)) {
         state_->noteProjectStructureChanged();
     }

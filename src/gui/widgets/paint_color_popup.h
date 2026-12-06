@@ -10,10 +10,17 @@ class QSpinBox;
 
 namespace gui {
 
+struct PaintColorSwatch {
+    QColor color;
+    QVector<QColor> stripeColors;
+};
+
 struct PaintColorPreset {
     QString name;
-    QColor color;
+    PaintColorSwatch swatch;
+    QVector<quint64> dependentSlots;
     int index = -1;
+    bool enabled = true;
 };
 
 class PaintColorSquare;
@@ -25,9 +32,11 @@ public:
                     const QVector<PaintColorPreset> &swatches, QWidget *parent = nullptr);
     QColor color() const;
     void setColor(const QColor &color);
+    void selectPreset(const PaintColorPreset &preset);
 
 Q_SIGNALS:
     void colorChanged(const QColor &color);
+    void presetSelected(const PaintColorPreset &preset);
     void finished(bool accepted);
 
 protected:
@@ -55,6 +64,7 @@ private:
     double brightnessValue_ = 0.0;
 };
 
-void stylePaintColorButton(QWidget *button, const QColor &color);
+QString paintColorDescription(const PaintColorSwatch &swatch);
+void stylePaintColorButton(QWidget *button, const PaintColorSwatch &swatch);
 
 } // namespace gui

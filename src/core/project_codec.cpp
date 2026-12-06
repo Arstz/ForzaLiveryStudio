@@ -125,6 +125,9 @@ QJsonObject liveryPaintStateToJson(const LiveryPaintState &state) {
     QJsonObject object;
     object.insert(QStringLiteral("materials"), materials);
     object.insert(QStringLiteral("game"), state.game);
+    if (!state.manufacturerGame.isEmpty()) {
+        object.insert(QStringLiteral("manufacturer_game"), state.manufacturerGame);
+    }
     if (!state.positionalSource.isEmpty()) {
         object.insert(QStringLiteral("positional_source"), QString::fromLatin1(state.positionalSource.toBase64()));
     }
@@ -137,6 +140,7 @@ LiveryPaintState liveryPaintStateFromJson(const QJsonValue &value) {
     }
     LiveryPaintState state;
     state.game = value.toObject().value(QStringLiteral("game")).toString();
+    state.manufacturerGame = value.toObject().value(QStringLiteral("manufacturer_game")).toString();
     state.positionalSource = QByteArray::fromBase64(
         value.toObject().value(QStringLiteral("positional_source")).toString().toLatin1());
     const QJsonArray materials = value.toObject().value(QStringLiteral("materials")).toArray();
@@ -1177,15 +1181,18 @@ QByteArray normalizedCreatorTag(const Project &project) {
 }
 
 QByteArray buildLiveryDescriptorTable(const Project &project) {
+    const QString game = QStringLiteral("FH6");
+    const auto projected = manufacturerPaintForGame(project.liveryPaint, project.carId, game);
+    const auto &paintState = projected ? *projected : project.liveryPaint;
     QVector<quint64> recordHashes;
     recordHashes.reserve(static_cast<qsizetype>(
         material_hashes::binding::kLiveryMaterials.size()
         + material_hashes::binding::kLiveryPanels.size())
-        + project.liveryPaint.materials.size());
+        + paintState.materials.size());
     for (const quint64 hash : material_hashes::binding::kLiveryMaterials) {
         recordHashes.push_back(hash);
     }
-    for (const LiveryPaintMaterial &material : project.liveryPaint.materials) {
+    for (const LiveryPaintMaterial &material : paintState.materials) {
         if (!recordHashes.contains(material.materialHash)) {
             recordHashes.push_back(material.materialHash);
         }
@@ -1205,8 +1212,8 @@ QByteArray buildLiveryDescriptorTable(const Project &project) {
     detail::appendLeU16(table, static_cast<quint16>(recordHashes.size()));
     table.append(QByteArray(6, '\0'));
 
-    const auto appendMaterial = [&project, &table](quint64 hash, quint32 defaultSelector) {
-        const LiveryPaintMaterial *paint = project.liveryPaint.find(hash);
+    const auto appendMaterial = [&paintState, &table, &game](quint64 hash, quint32 defaultSelector) {
+        const LiveryPaintMaterial *paint = paintState.find(hash);
         const bool axlePaint = material_hashes::contains(
             material_hashes::binding::kFrontWheelPaint, hash)
             || material_hashes::contains(
@@ -1221,7 +1228,7 @@ QByteArray buildLiveryDescriptorTable(const Project &project) {
         // an existing project repairs it without requiring another UI edit.
         if (axlePaint && !hasExplicitPaint(paint)) {
             for (quint64 fallbackHash : material_hashes::binding::kWheelPaintGroups) {
-                const LiveryPaintMaterial *fallback = project.liveryPaint.find(fallbackHash);
+                const LiveryPaintMaterial *fallback = paintState.find(fallbackHash);
                 if (hasExplicitPaint(fallback)) {
                     paint = fallback;
                     break;
@@ -1244,7 +1251,7 @@ QByteArray buildLiveryDescriptorTable(const Project &project) {
         }
         detail::appendLeU32(table, paint != nullptr ? paint->manufacturerSelector : defaultSelector);
         quint32 exportedFinish = paint != nullptr
-            ? exportedPaintFinish(paint->finish, project.liveryPaint.game, QStringLiteral("FH6")) : 0;
+            ? exportedPaintFinish(paint->finish, paintState.game, game) : 0;
         if (hash == material_hashes::binding::kWindowGlass) {
             exportedFinish = 0;
         } else if (exportedFinish == 0 && paint != nullptr

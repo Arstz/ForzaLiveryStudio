@@ -40,6 +40,7 @@ struct LiveryPaintState {
     QVector<LiveryPaintMaterial> materials;
     QByteArray positionalSource;
     QString game;
+    QString manufacturerGame;
 
     const LiveryPaintMaterial *find(quint64 materialHash) const;
     LiveryPaintMaterial *find(quint64 materialHash);

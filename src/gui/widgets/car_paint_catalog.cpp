@@ -9,9 +9,6 @@
 #include <QRegularExpression>
 #include <QSet>
 
-#include <algorithm>
-#include <cmath>
-
 namespace gui {
 namespace {
 
@@ -23,34 +20,6 @@ QString displayName(QString name) {
     name.replace(QRegularExpression(QStringLiteral("([a-z])([A-Z])")), QStringLiteral("\\1 \\2"));
 
     return name;
-}
-
-QColor nativeColor(const QJsonArray &rgb) {
-    const auto channel = [](double linear) {
-        linear = std::clamp(linear, 0.0, 1.0);
-        return linear <= 0.0031308 ? linear * 12.92 : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-    };
-
-    return QColor::fromRgbF(channel(rgb[0].toDouble()), channel(rgb[1].toDouble()), channel(rgb[2].toDouble()));
-}
-
-QString slotToken(quint64 hash) {
-    using namespace fls::material_hashes::binding;
-    if (hash == kHoodPaint) return QStringLiteral("Hood");
-    if (hash == kMirrorPaint) return QStringLiteral("Mirror");
-    if (hash == kSpoilerPaint) return QStringLiteral("Wing");
-    if (hash == kBodySecondaryPaint) return QStringLiteral("Body_SecondaryColor");
-    if (hash == kHoodSecondaryPaint) return QStringLiteral("Hood_SecondaryColor");
-    if (hash == kMirrorSecondaryPaint) return QStringLiteral("Mirror_SecondaryColor");
-    if (hash == kWingSecondaryPaint) return QStringLiteral("Wing_SecondaryColor");
-    if (hash == kBodyTertiaryPaint) return QStringLiteral("Body_TertiaryColor");
-    if (hash == kHoodTertiaryPaint) return QStringLiteral("Hood_TertiaryColor");
-    if (hash == kMirrorTertiaryPaint) return QStringLiteral("Mirror_TertiaryColor");
-    if (hash == kWingTertiaryPaint) return QStringLiteral("Wing_TertiaryColor");
-    if (hash == kTrim1) return QStringLiteral("Trim1");
-    if (hash == kTrim2) return QStringLiteral("Trim2");
-
-    return QStringLiteral("Body");
 }
 
 } // namespace
@@ -144,45 +113,9 @@ QVector<CarPaintFinish> carPaintFinishes(const QString &game) {
 }
 
 QVector<PaintColorPreset> carManufacturerColors(const QString &game, int carId, quint64 slot, bool secondary) {
-    const QJsonObject database = fls::gamePaintDatabase(game);
-    const QJsonObject palette = database.value(QStringLiteral("manufacturer_palettes")).toObject()
-        .value(QString::number(carId)).toObject();
-    const QJsonArray colors = palette.value(QStringLiteral("colors")).toArray();
-    const QString token = slotToken(slot);
-    const auto &bindings = fls::material_hashes::binding::kPositionalPaintSlots;
-    const auto legacyBinding = std::find(bindings.cbegin(), bindings.cend(), slot);
-    const quint64 mask = slot == 0 || legacyBinding == bindings.cend()
-        ? 0 : quint64(1) << (legacyBinding - bindings.cbegin());
     QVector<PaintColorPreset> result;
-    for (const QJsonValue &value : colors) {
-        const QJsonObject color = value.toObject();
-        if (!color.value(QStringLiteral("enabled")).toBool()) continue;
-        const QJsonArray entries = color.value(QStringLiteral("entries")).toArray();
-        QJsonObject chosen;
-        for (const QJsonValue &entryValue : entries) {
-            const QJsonObject entry = entryValue.toObject();
-            if (entry.value(QStringLiteral("rgb")).toArray().size() != 3) continue;
-            if (chosen.isEmpty()) chosen = entry;
-            if (entry.value(QStringLiteral("material_slots")).toArray().contains(token)
-                || (static_cast<quint64>(entry.value(QStringLiteral("material_mask")).toDouble()) & mask) != 0) {
-                chosen = entry;
-                break;
-            }
-        }
-        QJsonArray rgb = chosen.value(QStringLiteral("rgb")).toArray();
-        const QJsonArray overrides = color.value(QStringLiteral("color_overrides")).toArray();
-        const int channel = secondary ? 1 : 0;
-        if (channel < overrides.size()) {
-            const QJsonObject overrideColor = overrides[channel].toObject();
-            if (overrideColor.value(QStringLiteral("enabled")).toBool()
-                && overrideColor.value(QStringLiteral("rgb")).toArray().size() == 3)
-                rgb = overrideColor.value(QStringLiteral("rgb")).toArray();
-        }
-        if (rgb.size() != 3) continue;
-        const int index = color.value(QStringLiteral("index")).toInt();
-        QString name = displayName(chosen.value(QStringLiteral("name")).toString());
-        if (name.isEmpty()) name = QStringLiteral("Manufacturer %1").arg(index + 1);
-        result.push_back({name, nativeColor(rgb), index});
+    for (const auto &preset : fls::manufacturerPaintPresets(game, carId, slot, secondary)) {
+        result.push_back({displayName(preset.name), {preset.color, preset.stripeColors}, preset.dependentSlots, preset.index});
     }
 
     return result;

@@ -15,6 +15,8 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStringList>
+#include <QVariant>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -29,6 +31,33 @@ constexpr int kHueMaximum = 359;
 constexpr int kPercentMaximum = 100;
 constexpr int kPresetColumns = 8;
 constexpr int kPresetSize = kUiControlHeight;
+constexpr double kStripeStart = 0.12;
+constexpr double kSquareStripeWidth = 0.16;
+constexpr double kBarStripeWidth = 0.04;
+constexpr double kStripeTransition = 0.001;
+
+QString stripedBackground(const PaintColorSwatch &swatch, bool square) {
+    QStringList stops;
+    const auto addStop = [&stops](double at, const QColor &color) {
+        stops.push_back(QStringLiteral("stop:%1 %2").arg(at, 0, 'f', 4).arg(color.name()));
+    };
+    double position = kStripeStart;
+    const double width = (square ? kSquareStripeWidth : kBarStripeWidth) / swatch.stripeColors.size();
+
+    addStop(0.0, swatch.color);
+    addStop(position - kStripeTransition, swatch.color);
+    for (const QColor &stripe : swatch.stripeColors) {
+        addStop(position, stripe);
+        position += width;
+        addStop(position - kStripeTransition, stripe);
+    }
+    addStop(position, swatch.color);
+    addStop(1.0, swatch.color);
+
+    return QStringLiteral("QPushButton, QToolButton { background-color: "
+                          "qlineargradient(x1:0, y1:0, x2:1, y2:0, %1); }")
+        .arg(stops.join(QStringLiteral(", ")));
+}
 
 void addPresets(QVBoxLayout *layout, const QString &title, const QString &prefix,
                 const QVector<PaintColorPreset> &presets, PaintColorPopup *popup) {
@@ -50,11 +79,14 @@ void addPresets(QVBoxLayout *layout, const QString &title, const QString &prefix
         button->setProperty("uiSquareButton", true);
         button->setObjectName(prefix + QString::number(index));
         button->setFixedSize(kPresetSize, kPresetSize);
-        button->setToolTip(preset.name + QLatin1Char('\n') + preset.color.name(QColor::HexRgb).toUpper());
-        stylePaintColorButton(button, preset.color);
+        QString tooltip = preset.name + QLatin1Char('\n') + paintColorDescription(preset.swatch);
+        if (!preset.enabled) tooltip += QStringLiteral("\nThis stripe preset is unavailable for the livery's paint catalog.");
+        button->setToolTip(tooltip);
+        button->setEnabled(preset.enabled);
+        stylePaintColorButton(button, preset.swatch);
         grid->addWidget(button, index / kPresetColumns, index % kPresetColumns);
-        QObject::connect(button, &QPushButton::clicked, popup, [popup, color = preset.color]() {
-            popup->setColor(color);
+        QObject::connect(button, &QPushButton::clicked, popup, [popup, preset]() {
+            popup->selectPreset(preset);
         });
     }
     grid->setColumnStretch(kPresetColumns, 1);
@@ -126,10 +158,31 @@ private:
     double value_ = 0.0;
 };
 
-void stylePaintColorButton(QWidget *button, const QColor &color) {
-    if (button->property("paintColor").value<QColor>() == color) return;
-    button->setStyleSheet(colorSwatchStyle(color));
-    button->setProperty("paintColor", color);
+QString paintColorDescription(const PaintColorSwatch &swatch) {
+    QString description = swatch.color.name().toUpper();
+    QStringList stripeNames;
+
+    for (const QColor &stripe : swatch.stripeColors) {
+        stripeNames.push_back(stripe.name().toUpper());
+    }
+    if (!stripeNames.isEmpty()) {
+        description += QStringLiteral("\nStripes %1").arg(stripeNames.join(QStringLiteral(", ")));
+    }
+
+    return description;
+}
+
+void stylePaintColorButton(QWidget *button, const PaintColorSwatch &swatch) {
+    if (button->property("paintColor").value<QColor>() == swatch.color
+        && button->property("paintStripeColors").value<QVector<QColor>>() == swatch.stripeColors) return;
+
+    QString style = colorSwatchStyle(swatch.color);
+    if (!swatch.stripeColors.isEmpty()) {
+        style += stripedBackground(swatch, button->property("uiSquareButton").toBool());
+    }
+    button->setStyleSheet(style);
+    button->setProperty("paintColor", swatch.color);
+    button->setProperty("paintStripeColors", QVariant::fromValue(swatch.stripeColors));
 }
 
 PaintColorPopup::PaintColorPopup(const QColor &color, const QVector<PaintColorPreset> &manufacturer,
@@ -211,6 +264,14 @@ void PaintColorPopup::setColor(const QColor &color) {
     const QColor opaque(color.red(), color.green(), color.blue());
     const double hue = opaque.hsvHueF() >= 0.0 ? opaque.hsvHueF() : hueValue_;
     setHsv(hue, opaque.hsvSaturationF(), opaque.valueF());
+}
+
+void PaintColorPopup::selectPreset(const PaintColorPreset &preset) {
+    {
+        const QSignalBlocker blocker(this);
+        setColor(preset.swatch.color);
+    }
+    Q_EMIT presetSelected(preset);
 }
 
 void PaintColorPopup::setHsv(double hue, double saturation, double value) {

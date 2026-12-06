@@ -3,6 +3,8 @@
 #include "editor_state.h"
 #include "material_hashes.h"
 #include "paint_color_popup.h"
+#include "paint_database.h"
+#include "positional_paint.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -198,7 +200,66 @@ void testCatalog() {
     require(paintSlots.size() == fls::material_hashes::binding::kLiveryMaterials.size(), "paint slots were merged");
     const auto colors = gui::carManufacturerColors(QStringLiteral("FH5"), 460,
         fls::material_hashes::binding::kBodyPaint, false);
-    require(colors.size() == 6 && colors[0].color.isValid(), "native manufacturer palette unavailable");
+    require(colors.size() == 6 && colors[0].swatch.color.isValid(), "native manufacturer palette unavailable");
+    const auto shelby = gui::carManufacturerColors(QStringLiteral("FH5"), 1654,
+        fls::material_hashes::binding::kBodyPaint, false);
+    require(shelby.size() >= 2 && shelby[0].swatch.color == shelby[1].swatch.color
+        && shelby[0].swatch.stripeColors.size() == 1 && shelby[1].swatch.stripeColors.size() == 1
+        && shelby[0].swatch.stripeColors != shelby[1].swatch.stripeColors, "positional stripe swatches lost their colors");
+    const auto fordGt = gui::carManufacturerColors(QStringLiteral("FH6"), 2363,
+        fls::material_hashes::binding::kBodyPaint, false);
+    require(fordGt.size() >= 2 && fordGt[0].swatch.color == fordGt[1].swatch.color
+        && fordGt[0].swatch.stripeColors.isEmpty() && fordGt[1].swatch.stripeColors == QVector<QColor>{Qt::white},
+        "named stripe swatches lost their color or visibility");
+
+    gui::PaintColorPopup popup(shelby[0].swatch.color, shelby, {});
+    int selectedIndex = -1;
+    int rgbEdits = 0;
+    QObject::connect(&popup, &gui::PaintColorPopup::presetSelected, [&selectedIndex](const gui::PaintColorPreset &preset) {
+        selectedIndex = preset.index;
+    });
+    QObject::connect(&popup, &gui::PaintColorPopup::colorChanged, [&rgbEdits]() { ++rgbEdits; });
+    control<QPushButton>(popup, QStringLiteral("paintManufacturerColor.1"))->click();
+    require(selectedIndex == shelby[1].index && rgbEdits == 0, "same-color swatch selection lost its selector");
+
+    using namespace fls::material_hashes::binding;
+    fls::Project project;
+    project.liveryPaint.game = QStringLiteral("FH5");
+    auto &stripedPaint = project.liveryPaint;
+    stripedPaint.setColorBgra(kRims, false, {12, 23, 34, 255});
+    stripedPaint.ensure(kRims).finish = 3;
+    const auto rimPaint = *stripedPaint.find(kRims);
+    fls::applyManufacturerStripePaint(stripedPaint, 1654, QStringLiteral("FH5"), shelby[1].index, shelby[1].dependentSlots);
+    const auto records = fls::decodePositionalPaint(fls::encodePositionalPaint(project, 34, stripedPaint.game), stripedPaint.game);
+    const QVector<quint64> linkedSlots{kBodyPaint, kHoodPaint, kMirrorPaint, kSpoilerPaint, kBodySecondaryPaint,
+        kHoodSecondaryPaint, kMirrorSecondaryPaint, kWingSecondaryPaint, kBodyTertiaryPaint, kHoodTertiaryPaint,
+        kMirrorTertiaryPaint, kWingTertiaryPaint};
+    for (quint64 hash : linkedSlots) {
+        require(records.find(hash)->manufacturerSelector == 1 && records.find(hash)->finish == 0,
+            "stripe selector missing from dependent export record");
+    }
+    require(*records.find(kRims) == rimPaint, "stripe selection changed rim paint");
+    require(!fls::releaseManufacturerStripePaint(stripedPaint, 1654, kRims), "an independent slot released body stripes");
+    require(fls::releaseManufacturerStripePaint(stripedPaint, 1654, kHoodPaint), "hood edit left body stripes active");
+    for (quint64 hash : linkedSlots) {
+        const auto *material = stripedPaint.find(hash);
+        const auto &bgra = material->primary.bgra;
+        require(material->manufacturerSelector == 0xffffffffu && material->finish == 3 && material->primary.enabled
+            && QColor(bgra[2], bgra[1], bgra[0]).rgb() == shelby[1].swatch.color.rgb(),
+            "released stripe group did not restore matte body RGB");
+    }
+    require(*stripedPaint.find(kRims) == rimPaint, "releasing body stripes changed rim paint");
+
+    fls::LiveryPaintState namedPaint;
+    namedPaint.game = QStringLiteral("FH6");
+    fls::applyManufacturerStripePaint(namedPaint, 2363, QStringLiteral("FH6"), fordGt[1].index, fordGt[1].dependentSlots);
+    for (quint64 hash : {kBodyPaint, kHoodPaint, kManufacturerWingPlane, kLiveryPanels[0], kLiveryPanels[3]}) {
+        require(namedPaint.find(hash) != nullptr && namedPaint.find(hash)->manufacturerSelector == 1,
+            "named stripe selector missing");
+    }
+    require(fls::releaseManufacturerStripePaint(namedPaint, 2363, kWingPlane), "spoiler edit left body stripes active");
+    require(namedPaint.find(kLiveryPanels[0])->manufacturerSelector == 0xffffffffu
+        && !namedPaint.find(kLiveryPanels[0])->primary.enabled, "released named stripe material remained active");
 }
 
 void testPaintControls() {

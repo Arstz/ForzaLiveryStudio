@@ -171,8 +171,10 @@ private:
     int previewViewportWidth() const;
     void chooseSlotColor(const CarPaintSlot &slot, bool secondary, QWidget *anchor);
     void chooseSlotFinish(quint64 hash, quint32 finish);
+    bool releaseBodyStripes(quint64 hash);
     fls::LiveryPaintMaterial slotPaint(const CarPaintSlot &slot) const;
-    QColor slotColor(const CarPaintSlot &slot, bool secondary) const;
+    QVector<PaintColorPreset> slotManufacturerColors(const CarPaintSlot &slot, bool secondary) const;
+    PaintColorSwatch slotSwatch(const CarPaintSlot &slot, bool secondary) const;
     void updateCarColorControl();
 
     NativeShapeRenderer shapeRenderer_;
@@ -187,6 +189,8 @@ private:
     fls::Project *project_ = nullptr;
     QPointer<EditorState> state_;
     QPointer<PaintColorPopup> paintPopup_;
+    QString paintControlsGame_;
+    std::optional<fls::LiveryPaintState> previewPaint_;
 
     fls::CarModel model_;
     fls::ManufacturerColorPalette manufacturerColors_;
@@ -197,6 +201,7 @@ private:
     QString loadedCarGame_;
     QString loadedCarKey_;
     QString pendingCarKey_;
+    int loadedCarId_ = 0;
     std::vector<CarLoadCallback> carLoadCallbacks_;
     std::shared_ptr<std::atomic_bool> carLoadCancelled_;
     QElapsedTimer carLoadTimer_;

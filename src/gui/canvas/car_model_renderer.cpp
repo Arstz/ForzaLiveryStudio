@@ -3846,9 +3846,9 @@ void CarModelRenderer::render(
         functions->glActiveTexture(GL_TEXTURE0);
     }
 
-    const bool positionalPaint = paintState != nullptr
-        && (!paintState->positionalSource.isEmpty()
-            || (!paintState->game.isEmpty() && paintState->game != QStringLiteral("FH6")));
+    const bool positionalPaint = paintState != nullptr && (paintState->manufacturerGame.isEmpty()
+        ? !paintState->positionalSource.isEmpty() || (!paintState->game.isEmpty() && paintState->game != QStringLiteral("FH6"))
+        : paintState->manufacturerGame != QStringLiteral("FH6"));
     const QString referenceGame = QStringLiteral("FH6");
     const QString paintGame = paintState != nullptr && !paintState->game.isEmpty() ? paintState->game : referenceGame;
     bool liveryCustomPainted = false;

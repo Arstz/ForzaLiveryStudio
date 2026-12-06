@@ -14,6 +14,7 @@ namespace {
 
 constexpr int kRecordSize = kPositionalPaintRecordSize;
 constexpr int kBlockOverhead = kPositionalPaintBlockOverhead;
+constexpr int kLiveryOverlaySlot = 1;
 constexpr quint32 kCustomColorSelector = 0xffffffffu;
 constexpr std::array<int, 3> kRecordCounts = {20, 30, 34};
 using namespace material_hashes::binding;
@@ -120,6 +121,16 @@ std::optional<LiveryPaintMaterial> wheelOverride(const LiveryPaintState &state) 
     return result;
 }
 
+bool hasStripedBody(const QByteArray &block, const QString &game, int carId) {
+    const auto body = decodeRecord(block.mid(1, kRecordSize), kBodyPaint);
+    if (body.finish != 0 || body.manufacturerSelector == kCustomColorSelector) return false;
+    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false);
+
+    return std::any_of(presets.cbegin(), presets.cend(), [&body](const ManufacturerPaintPreset &preset) {
+        return preset.index == static_cast<int>(body.manufacturerSelector) && !preset.dependentSlots.isEmpty();
+    });
+}
+
 } // namespace
 
 QByteArray positionalPaintBlock(const QByteArray &payload) {
@@ -188,7 +199,8 @@ LiveryPaintState decodePositionalPaint(const QByteArray &block, const QString &g
 }
 
 QByteArray encodePositionalPaint(const Project &project, int recordCount, const QString &game) {
-    const LiveryPaintState &state = project.liveryPaint;
+    const auto projected = manufacturerPaintForGame(project.liveryPaint, project.carId, game);
+    const auto &state = projected ? *projected : project.liveryPaint;
     const QByteArray source = validPaintBlock(state.positionalSource)
         ? state.positionalSource : positionalPaintBlock(project.liverySource);
     const int sourceCount = source.isEmpty() ? 0
@@ -196,6 +208,7 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
     const QString sourceGame = state.game.isEmpty() && sourceCount > 0
         ? positionalPaintGame(project.liverySource, sourceCount) : state.game;
     const std::optional<LiveryPaintMaterial> wheels = wheelOverride(state);
+    const auto *stripedBody = state.manufacturerGame == game ? state.find(kBodyPaint) : nullptr;
     QByteArray block(1, source.isEmpty() ? '\0' : source.front());
     bool changedWheels = false;
     if (std::find(kRecordCounts.begin(), kRecordCounts.end(), recordCount) == kRecordCounts.end()) {
@@ -215,6 +228,8 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
             if (hash == kRims) {
                 changedWheels = changed;
             }
+        } else if (slot == kLiveryOverlaySlot && stripedBody != nullptr) {
+            patchRecord(record, *stripedBody, sourceGame, game, !retained, true);
         } else if (retained && sourceGame != game) {
             QByteArray finish;
             detail::appendLeU32(finish, exportedPaintFinish(detail::readLeU32(record, 31), sourceGame, game));
@@ -228,7 +243,11 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
         }
         block.append(record);
     }
-    block.append(source.isEmpty() ? QByteArray("\0\x01", 2) : source.right(2));
+    const bool horizon5 = game == QStringLiteral("FH5");
+    char tail = source.isEmpty() ? (horizon5 ? '\0' : '\x01') : source.back();
+    if (horizon5 && tail != '\0' && hasStripedBody(block, game, project.carId)) tail = '\0';
+    block.append('\0');
+    block.append(tail);
 
     return block;
 }
