@@ -345,11 +345,10 @@ two-byte tail. Unchanged imported records retain their native bytes; mapped edit
 patch color, selector, and finish fields. New paint uses native inherited defaults
 and the mapped editor bindings. Unmapped records retain their source data.
 
-FH5 uses a paint tail of `00 00` for striped manufacturer paint. A final byte
-of `01` suppresses the factory stripes even when the linked records carry the
-striped selector. FH5 export writes `00 00` for new paint blocks and for blocks
-with a striped manufacturer body preset. Wheels, brakes, and tint use their own
-paint records.
+Positional paint uses a tail of `00 00` to enable the factory overlay and
+`00 01` to suppress it. Export enables the overlay for a selected stripe
+preset or a retained active factory overlay. FH6 assigns stripe paint through
+its named material records. Wheels, brakes, and tint use their own paint records.
 Finish identifiers are interpreted in the source title's catalog and translated
 for the destination. Export rejects finishes unavailable in that destination.
 These formats have no material-hash field.

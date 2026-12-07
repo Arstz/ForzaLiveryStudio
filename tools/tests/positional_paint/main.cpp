@@ -24,6 +24,22 @@ constexpr Color kBlue = {255, 0, 0, 255};
 constexpr Color kGreen = {0, 255, 0, 255};
 constexpr Color kYellow = {0, 255, 255, 255};
 
+struct PositionalGame {
+    fls::ExportGameVersion version;
+    const char *code;
+};
+
+constexpr std::array<PositionalGame, 8> kPositionalGames = {{
+    {fls::ExportGameVersion::Horizon2, "FH2"},
+    {fls::ExportGameVersion::Horizon3, "FH3"},
+    {fls::ExportGameVersion::Horizon4, "FH4"},
+    {fls::ExportGameVersion::Horizon5, "FH5"},
+    {fls::ExportGameVersion::Motorsport5, "FM5"},
+    {fls::ExportGameVersion::Motorsport6, "FM6"},
+    {fls::ExportGameVersion::Motorsport7, "FM7"},
+    {fls::ExportGameVersion::Motorsport2023, "FM2023"},
+}};
+
 void require(bool condition, const QString &message) {
     if (!condition) {
         throw std::runtime_error(message.toStdString());
@@ -68,17 +84,12 @@ void verifyColor(const fls::LiveryPaintState &state, quint64 hash, Color color) 
 }
 
 void testAuthored() {
-    const std::array<fls::ExportGameVersion, 8> games = {
-        fls::ExportGameVersion::Horizon2, fls::ExportGameVersion::Horizon3,
-        fls::ExportGameVersion::Horizon4, fls::ExportGameVersion::Horizon5,
-        fls::ExportGameVersion::Motorsport5, fls::ExportGameVersion::Motorsport6,
-        fls::ExportGameVersion::Motorsport7, fls::ExportGameVersion::Motorsport2023,
-    };
-    for (const auto game : games) {
+    for (const auto &[game, code] : kPositionalGames) {
         const auto project = authoredProject();
         const QByteArray raw = fls::encodeGameLiveryPayload(project, game);
         const auto payload = fls::parseInflatedLiveryPayload(raw);
-        require(payload.carId == 368 && payload.paint.materials.size() == 15, "authored paint metadata");
+        require(payload.carId == 368 && payload.paint.game == QLatin1String(code)
+            && payload.paint.materials.size() == 15, "authored paint metadata");
         verifyColor(payload.paint, kBodyPaint, kCyan);
         verifyColor(payload.paint, kHoodPaint, kMagenta);
         verifyColor(payload.paint, kMirrorPaint, kBlue);
@@ -157,10 +168,11 @@ void testOpaqueFields() {
     require(changed.mid(body + 12, 15) == block.mid(body + 12, 15), "opaque scalar bytes preserved");
     require(changed.mid(body + 35, 5) == block.mid(body + 35, 5), "opaque record tail preserved");
     require(changed.mid(unknown, 40) == block.mid(unknown, 40), "unknown slot preserved");
+    const auto solid = block;
     block[block.size() - 1] = '\0';
     project.liveryPaint = fls::decodePositionalPaint(block, "FH5");
-    require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, fls::ExportGameVersion::Horizon5)) == block,
-            "native zero paint tail preserved through export");
+    require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, fls::ExportGameVersion::Horizon5)) == solid,
+            "solid FH5 paint normalization changed more than the overlay flag");
     auto malformed = block;
     malformed[1] = '\x02';
     bool rejected = false;
@@ -198,26 +210,72 @@ void testColorModes() {
     require(!project.liveryPaint.defaultCarColorBgra(), "factory selection takes precedence over stored body color");
 }
 
-void testHorizon5StripeTail() {
+void testPositionalStripeTail(const PositionalGame &target) {
+    const auto [game, code] = target;
     auto project = authoredProject();
     project.carId = 1654;
+    project.liveryPaint.game = QLatin1String(code);
+    const QByteArray solidBlock = fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game));
+    require(solidBlock.endsWith(QByteArray("\0\x01", 2)), "authored solid paint suppresses stripes");
+
     for (quint64 hash : kPositionalPaintSlots) {
         if (!fls::material_hashes::contains(kDefaultCarPaintGroups, hash)) continue;
         auto &material = project.liveryPaint.ensure(hash);
         material.primary = {};
         material.manufacturerSelector = 3;
     }
-    const auto game = fls::ExportGameVersion::Horizon5;
-    const QByteArray stripeBlock = fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game));
-    require(stripeBlock.endsWith(QByteArray(2, '\0')), "authored FH5 stripe paint tail");
+    const auto striped = fls::parseInflatedLiveryPayload(fls::encodeGameLiveryPayload(project, game));
+    const QByteArray stripeBlock = striped.paint.positionalSource;
+    require(stripeBlock.endsWith(QByteArray(2, '\0')), "authored stripe paint tail");
+    project.liveryPaint = striped.paint;
+    require(fls::positionalLiveryOverlaySelector(project.liveryPaint) == 3
+        && fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)) == stripeBlock,
+        "active native stripes should round-trip");
+
+    project.liveryPaint.ensure(kBodyPaint).manufacturerSelector = 7;
+    require(!fls::positionalLiveryOverlaySelector(project.liveryPaint)
+        && fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)).back() == '\x01',
+        "changing the factory body selector should suppress its retained overlay");
+
     QByteArray suppressed = stripeBlock;
     suppressed[suppressed.size() - 1] = '\x01';
-    project.liveryPaint = fls::decodePositionalPaint(suppressed, "FH5");
+    project.liveryPaint = fls::decodePositionalPaint(suppressed, QLatin1String(code));
+    require(!fls::positionalLiveryOverlaySelector(project.liveryPaint)
+        && fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)) == suppressed,
+        "a striped selector alone should preserve suppression");
+
+    fls::applyManufacturerStripePaint(project.liveryPaint, project.carId, QLatin1String(code), 3, {kBodyPaint});
     require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)) == stripeBlock,
-            "FH5 stripe export should repair only the tail, including when rims are painted");
-    project.liveryPaint.ensure(kBodyPaint).manufacturerSelector = 7;
+        "explicit stripe selection should restore the overlay");
+    project.liveryPaint = striped.paint;
+    project.liveryPaint.setColorBgra(kBodyPaint, false, kCyan);
     require(fls::positionalPaintBlock(fls::encodeGameLiveryPayload(project, game)).back() == '\x01',
-            "solid manufacturer paint should retain the source tail");
+        "custom paint should suppress a retained active overlay");
+}
+
+void testNativeStripeConversion() {
+    constexpr auto kSourceGame = fls::ExportGameVersion::Horizon4;
+    constexpr auto kTargetGame = fls::ExportGameVersion::Horizon5;
+    auto project = authoredProject();
+    auto &paint = project.liveryPaint;
+    project.carId = 1654;
+    paint.game = QStringLiteral("FH4");
+    fls::applyManufacturerStripePaint(paint, project.carId, paint.game, 3, {kBodyPaint});
+
+    const auto imported = fls::parseInflatedLiveryPayload(fls::encodeGameLiveryPayload(project, kSourceGame));
+    paint = imported.paint;
+    const auto positional = fls::parseInflatedLiveryPayload(fls::encodeGameLiveryPayload(project, kTargetGame)).paint;
+    const auto named = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(project)).paint;
+    require(fls::positionalLiveryOverlaySelector(positional) == 3
+        && named.find(kLiveryPanels.front())->manufacturerSelector == 3,
+        "an imported active stripe preset should map onto destination paint");
+
+    paint.positionalSource[paint.positionalSource.size() - 1] = '\x01';
+    const auto suppressed = fls::parseInflatedLiveryPayload(fls::encodeGameLiveryPayload(project, kTargetGame)).paint;
+    const auto suppressedNamed = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(project)).paint;
+    require(!fls::positionalLiveryOverlaySelector(suppressed)
+        && suppressedNamed.find(kLiveryPanels.front())->manufacturerSelector == 0xffffffffu,
+        "stripe suppression should survive conversion");
 }
 
 void testStripePaletteFromModel() {
@@ -307,7 +365,8 @@ int main(int argc, char **argv) {
         testAuthored();
         testOpaqueFields();
         testColorModes();
-        testHorizon5StripeTail();
+        for (const auto &target : kPositionalGames) testPositionalStripeTail(target);
+        testNativeStripeConversion();
         testStripePaletteFromModel();
         testPreservation(QDir(QStringLiteral(FLS_SOURCE_DIR)).filePath("tests"));
         if (app.arguments().size() == 4 && app.arguments()[1] == "--prepare") {

@@ -11,6 +11,7 @@
 #include "matrix_math.h"
 #include "model_material.h"
 #include "paint_database.h"
+#include "positional_paint.h"
 #include "paint_color_popup.h"
 #include "part_radial_selector.h"
 #include "scene_view.h"
@@ -2132,8 +2133,12 @@ PaintColorSwatch CarPreviewWidget::slotSwatch(const CarPaintSlot &slot, bool sec
     const quint32 selector = stockBody ? kDefaultManufacturerSelector : material.manufacturerSelector;
     if (project_ != nullptr && selector != 0xffffffffu
         && (positional || !material.primary.enabled)) {
+        const auto &paint = previewPaint_ ? *previewPaint_ : project_->liveryPaint;
         for (const PaintColorPreset &preset : slotManufacturerColors(slot, secondary)) {
-            if (preset.index == static_cast<int>(selector)) return preset.swatch;
+            if (preset.index != static_cast<int>(selector)) continue;
+            if (!preset.swatch.stripeColors.isEmpty() && !paint.positionalSource.isEmpty()
+                && !fls::positionalLiveryOverlaySelector(paint)) return {preset.swatch.color};
+            return preset.swatch;
         }
     }
     const auto &color = secondary && material.secondary.enabled ? material.secondary : material.primary;

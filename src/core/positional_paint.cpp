@@ -15,6 +15,8 @@ namespace {
 constexpr int kRecordSize = kPositionalPaintRecordSize;
 constexpr int kBlockOverhead = kPositionalPaintBlockOverhead;
 constexpr int kLiveryOverlaySlot = 1;
+constexpr char kLiveryOverlayEnabled = '\0';
+constexpr char kLiveryOverlayDisabled = '\x01';
 constexpr quint32 kCustomColorSelector = 0xffffffffu;
 constexpr std::array<int, 3> kRecordCounts = {20, 30, 34};
 using namespace material_hashes::binding;
@@ -121,14 +123,23 @@ std::optional<LiveryPaintMaterial> wheelOverride(const LiveryPaintState &state) 
     return result;
 }
 
-bool hasStripedBody(const QByteArray &block, const QString &game, int carId) {
-    const auto body = decodeRecord(block.mid(1, kRecordSize), kBodyPaint);
-    if (body.finish != 0 || body.manufacturerSelector == kCustomColorSelector) return false;
-    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false);
+bool isManufacturerPaint(const LiveryPaintMaterial &paint) {
+    return paint.finish == 0 && paint.manufacturerSelector != kCustomColorSelector;
+}
+
+bool hasStripedPreset(const LiveryPaintMaterial &body, const QString &game, int carId) {
+    const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false, ManufacturerPaintColorSource::Palette);
 
     return std::any_of(presets.cbegin(), presets.cend(), [&body](const ManufacturerPaintPreset &preset) {
         return preset.index == static_cast<int>(body.manufacturerSelector) && !preset.dependentSlots.isEmpty();
     });
+}
+
+bool retainsLiveryOverlay(const QByteArray &source, const LiveryPaintMaterial &body) {
+    if (source.isEmpty() || source.back() != kLiveryOverlayEnabled || !isManufacturerPaint(body)) return false;
+    const auto retainedBody = decodeRecord(source.mid(1, kRecordSize), kBodyPaint);
+
+    return isManufacturerPaint(retainedBody) && retainedBody.manufacturerSelector == body.manufacturerSelector;
 }
 
 } // namespace
@@ -201,13 +212,12 @@ LiveryPaintState decodePositionalPaint(const QByteArray &block, const QString &g
 std::optional<quint32> positionalLiveryOverlaySelector(const LiveryPaintState &paint) {
     const auto *body = paint.find(kBodyPaint);
     const auto &source = paint.positionalSource;
-    if (body == nullptr || body->finish != 0 || body->manufacturerSelector == kCustomColorSelector) return std::nullopt;
+    if (body == nullptr || !isManufacturerPaint(*body)) return std::nullopt;
     if (!paint.manufacturerGame.isEmpty() || !validPaintBlock(source)) return body->manufacturerSelector;
-    if (paint.game == QStringLiteral("FH5") && source.back() != '\0') return std::nullopt;
+    if (!retainsLiveryOverlay(source, *body)) return std::nullopt;
     const auto overlay = decodeRecord(source.mid(1 + kLiveryOverlaySlot * kRecordSize, kRecordSize), kLegacyLiveryOverlay);
 
-    return overlay.finish == 0 && overlay.manufacturerSelector != kCustomColorSelector
-        ? std::optional<quint32>(overlay.manufacturerSelector) : std::nullopt;
+    return isManufacturerPaint(overlay) ? std::optional<quint32>(overlay.manufacturerSelector) : std::nullopt;
 }
 
 QByteArray encodePositionalPaint(const Project &project, int recordCount, const QString &game) {
@@ -220,7 +230,11 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
     const QString sourceGame = state.game.isEmpty() && sourceCount > 0
         ? positionalPaintGame(project.liverySource, sourceCount) : state.game;
     const std::optional<LiveryPaintMaterial> wheels = wheelOverride(state);
-    const auto *stripedBody = state.manufacturerGame == game ? state.find(kBodyPaint) : nullptr;
+    const auto *body = state.find(kBodyPaint);
+    const bool selectedPreset = state.manufacturerGame == game
+        || (source.isEmpty() && state.manufacturerGame.isEmpty());
+    const auto *stripedBody = selectedPreset && body != nullptr && isManufacturerPaint(*body)
+        && hasStripedPreset(*body, game, project.carId) ? body : nullptr;
     QByteArray block(1, source.isEmpty() ? '\0' : source.front());
     bool changedWheels = false;
     if (std::find(kRecordCounts.begin(), kRecordCounts.end(), recordCount) == kRecordCounts.end()) {
@@ -255,11 +269,10 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
         }
         block.append(record);
     }
-    const bool horizon5 = game == QStringLiteral("FH5");
-    char tail = source.isEmpty() ? (horizon5 ? '\0' : '\x01') : source.back();
-    if (horizon5 && tail != '\0' && hasStripedBody(block, game, project.carId)) tail = '\0';
+    const auto exportedBody = decodeRecord(block.mid(1, kRecordSize), kBodyPaint);
+    const bool retainsOverlay = state.manufacturerGame.isEmpty() && retainsLiveryOverlay(source, exportedBody);
     block.append('\0');
-    block.append(tail);
+    block.append(stripedBody != nullptr || retainsOverlay ? kLiveryOverlayEnabled : kLiveryOverlayDisabled);
 
     return block;
 }

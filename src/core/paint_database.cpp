@@ -2,6 +2,7 @@
 
 #include "manufacturer_colors.h"
 #include "material_hashes.h"
+#include "positional_paint.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -177,6 +178,8 @@ std::optional<ManufacturerPaintPreset> selectedBodyStripe(const LiveryPaintState
                                                          ManufacturerPaintColorSource colorSource) {
     const auto *body = paint.find(kBodyPaint);
     if (body == nullptr || body->finish != 0 || body->manufacturerSelector == 0xffffffffu) return std::nullopt;
+    if (paint.manufacturerGame.isEmpty() && !paint.positionalSource.isEmpty()
+        && positionalLiveryOverlaySelector(paint) != body->manufacturerSelector) return std::nullopt;
     const QString &game = paint.manufacturerGame.isEmpty() ? paint.game : paint.manufacturerGame;
     const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false, colorSource);
     const auto selected = std::find_if(presets.cbegin(), presets.cend(), [body](const ManufacturerPaintPreset &preset) {
@@ -319,7 +322,9 @@ bool releaseManufacturerStripePaint(LiveryPaintState &paint, int carId, quint64 
 }
 
 std::optional<LiveryPaintState> manufacturerPaintForGame(const LiveryPaintState &paint, int carId, const QString &game) {
-    if (paint.manufacturerGame.isEmpty() || paint.manufacturerGame == game) return std::nullopt;
+    const QString &sourceGame = paint.manufacturerGame.isEmpty() ? paint.game : paint.manufacturerGame;
+    if (sourceGame.isEmpty() || sourceGame == game
+        || (paint.manufacturerGame.isEmpty() && paint.positionalSource.isEmpty())) return std::nullopt;
     const auto striped = selectedBodyStripe(paint, carId, ManufacturerPaintColorSource::Palette);
     if (!striped) return std::nullopt;
     const auto presets = manufacturerPaintPresets(game, carId, kBodyPaint, false, ManufacturerPaintColorSource::Palette);
