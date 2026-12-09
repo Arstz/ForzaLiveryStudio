@@ -1,5 +1,6 @@
 #pragma once
 
+#include "azimuth_save_writer.h"
 #include "game_export.h"
 #include "wgs_save_writer.h"
 
@@ -25,6 +26,7 @@ enum class ExportContainerFormat {
 struct ExportAssetSelection {
     QString directory;
     std::optional<fls::WgsExportTarget> wgsTarget;
+    std::optional<fls::AzimuthExportTarget> azimuthTarget;
     fls::ExportLayerChoices layerChoices;
     ExportGameVersion gameVersion = ExportGameVersion::Horizon6;
     ExportContainerFormat containerFormat = ExportContainerFormat::PgsFolder;

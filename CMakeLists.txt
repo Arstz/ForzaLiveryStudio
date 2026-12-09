@@ -89,6 +89,7 @@ add_library(fls_core STATIC
     src/core/game_paths.cpp
     src/core/game_paths.h
     src/core/game_export.cpp
+    src/core/azimuth_save_writer.cpp
     src/core/game_export.h
     src/core/fls_core.cpp
     src/core/fls_core.h

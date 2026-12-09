@@ -957,10 +957,9 @@ QByteArray packCountedGroupHeader(const QVector<LiveryEntry> &children, bool mas
     return detail::writeVinylChildHeader(children.size(), bitmap, mask ? 0x60 : 0x20);
 }
 
-QByteArray liveryGroupTransformMarker(QByteArray marker, bool previousShapeMask,
-                                      bool previousWasGroup, bool nativeMarkers) {
+QByteArray liveryGroupTransformMarker(QByteArray marker, bool previousShapeMask, bool nativeMarkers) {
     if (nativeMarkers && !marker.isEmpty()) {
-        return QByteArray(1, previousShapeMask && !previousWasGroup ? '\x01' : '\0');
+        return QByteArray(1, previousShapeMask ? '\x01' : '\0');
     }
     if (previousShapeMask && !marker.isEmpty() && static_cast<quint8>(marker[0]) == 0x00) {
         marker[0] = '\x01';
@@ -1173,8 +1172,7 @@ QByteArray packLiveryGroup(const LiveryEntry &entry, const Matrix3 &parentWorld,
         if (child.kind == LiveryEntry::Group) {
             QByteArray marker = detail::vinylGroupTransformMarker(
                 previousWasGroup, previousGroupDepth, hasPreviousSibling, QByteArray("\x01", 1));
-            marker = liveryGroupTransformMarker(marker, previousShapeMask,
-                                                previousWasGroup, framing.nativeMarkers);
+            marker = liveryGroupTransformMarker(marker, previousShapeMask, framing.nativeMarkers);
             previousShapeMask = false;
             out.append(packLiveryGroup(
                 child, groupWorld,
@@ -1229,8 +1227,7 @@ void appendStructuralSection(QByteArray &body, const scene::Group *sectionGroup,
         if (child.kind == LiveryEntry::Group) {
             QByteArray marker = detail::vinylGroupTransformMarker(
                 previousWasGroup, previousGroupDepth, hasPreviousSibling, QByteArray());
-            marker = liveryGroupTransformMarker(marker, previousShapeMask,
-                                                previousWasGroup, framing.nativeMarkers);
+            marker = liveryGroupTransformMarker(marker, previousShapeMask, framing.nativeMarkers);
             previousShapeMask = false;
             body.append(packLiveryGroup(child, sectionWorld, 0, false, marker, false,
                                         previousShapeMask, worldAdjustment, sourceFrames, framing));

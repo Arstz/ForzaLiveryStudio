@@ -515,7 +515,8 @@ SettingsDialog::SettingsDialog(UiTheme theme,
                   QStringLiteral("Load car textures"), loadCarTextures_, tips);
     shapeCatalogue_ = new QComboBox(editorPage.widget);
     shapeCatalogue_->setObjectName(QStringLiteral("editorShapeCatalogue"));
-    for (const auto catalogue : {fls::ShapeCatalogue::XboxOnePc, fls::ShapeCatalogue::Motorsport4Horizon1,
+    for (const auto catalogue : {fls::ShapeCatalogue::XboxOnePc, fls::ShapeCatalogue::Horizon2,
+                                 fls::ShapeCatalogue::Motorsport4Horizon1,
                                  fls::ShapeCatalogue::Motorsport2, fls::ShapeCatalogue::Motorsport3}) {
         shapeCatalogue_->addItem(fls::shapeCatalogueLabel(catalogue), static_cast<int>(catalogue));
     }

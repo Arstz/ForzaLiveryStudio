@@ -12,7 +12,7 @@ struct FontBlocks {
     int lower;
 };
 
-constexpr FontBlocks kConvection = {"Convection (xb360 only)", 1101, 1201};
+constexpr FontBlocks kConvection = {"Convection", 1101, 1201};
 constexpr FontBlocks kFonts[] = {
     {"Arial", 1901, 2001},
     kConvection,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "azimuth_save_writer.h"
 #include "core_types.h"
 #include "game_export.h"
 #include "wgs_save_writer.h"
@@ -116,7 +117,8 @@ private:
     void exportProjectSvgDialog();
     bool exportFolderImpl(const QString &folder, fls::ExportGameVersion game,
                           const fls::ExportLayerChoices &choices, QString *error,
-                          const fls::WgsExportTarget *wgsTarget = nullptr);
+                          const fls::WgsExportTarget *wgsTarget = nullptr,
+                          const fls::AzimuthExportTarget *azimuthTarget = nullptr);
     void setTargetCarDialog();
     void newProjectDialog();
     void saveProjectJsonDialog();

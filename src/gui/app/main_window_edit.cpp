@@ -1107,7 +1107,10 @@ void MainWindow::placeTextDialog() {
     auto *form = new QFormLayout;
     auto *fontCombo = new QComboBox(&dialog);
     fontCombo->addItems(gui::fontglyphs::fontNames());
-    const QString lastFont = QSettings().value(QStringLiteral("placeText/font")).toString();
+    QString lastFont = QSettings().value(QStringLiteral("placeText/font")).toString();
+    if (lastFont == QStringLiteral("Convection (xb360 only)")) {
+        lastFont = QStringLiteral("Convection");
+    }
     const int lastFontIndex = fontCombo->findText(lastFont);
     if (lastFontIndex >= 0) {
         fontCombo->setCurrentIndex(lastFontIndex);

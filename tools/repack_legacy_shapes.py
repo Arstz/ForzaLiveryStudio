@@ -356,6 +356,8 @@ def repack(directory, assets, fit_tool=None):
 
     add_native_measurements(registry, packed_shapes, names,
                             {key: value for key, value in meshes.items() if key in PREFIX}, previous, previous_shapes)
+    if "FH2" in previous:
+        registry["FH2"] = previous["FH2"]
     write_pack_assets(assets, pack, packed_shapes, names, registry)
     print(f"Packed {len(packed_shapes) - len(base)} legacy variants; "
           + ", ".join(f"{key}: {len(value)} shapes" for key, value in catalogues.items()))

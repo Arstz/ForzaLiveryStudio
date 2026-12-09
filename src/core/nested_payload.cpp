@@ -39,6 +39,7 @@ struct ExportContext {
     SpriteSizeFn spriteSize;
     GroupRecordGeneration generation = GroupRecordGeneration::Current;
     bool embeddedLivery = false;
+    ShapeCatalogue catalogue = ShapeCatalogue::XboxOnePc;
 };
 
 int checkChildCount(int count, const char *label) {
@@ -95,8 +96,10 @@ QByteArray packGroupHeader(int count, const QByteArray &bitmap, quint8 marker, c
     return detail::writeVinylChildHeader(count, bitmap, marker);
 }
 
-QByteArray packNativeShape(const detail::VinylShapePlacement &shape, const QPointF &origin,
-                           quint8 lead, bool bare, GroupRecordGeneration generation) {
+QByteArray packNativeShape(const ExportContext &ctx, detail::VinylShapePlacement shape,
+                           const QPointF &origin, quint8 lead, bool bare) {
+    const auto generation = ctx.generation;
+    shape.shapeId = catalogueWireShapeId(ctx.catalogue, shape.shapeId);
     if (generation != GroupRecordGeneration::Current && shape.mask) {
         QByteArray out = packGroupHeader(1, QByteArray(1, '\0'), 0x60, "mask");
         out.append(packShapeRelative(shape, origin.x(), origin.y(), lead, true, generation));
@@ -350,7 +353,7 @@ QByteArray packNestedGroup(const ExportContext &ctx, const GroupEntry &entry,
             }
             const detail::VinylShapePlacement packed = detail::vinylShapePlacement(*child.shape);
             const quint8 lead = currentGeneration && (previousWasGroup || previousShapeMask) ? 0x01 : 0x00;
-            out.append(packNativeShape(packed, origin, lead, previousSiblingId.isEmpty(), ctx.generation));
+            out.append(packNativeShape(ctx, packed, origin, lead, previousSiblingId.isEmpty()));
             previousWasGroup = false;
             previousGroupDepth = 0;
             previousShapeMask = packed.mask;
@@ -435,7 +438,7 @@ QByteArray buildGroupPayload(const ExportContext &ctx, bool centerArtwork, doubl
             const detail::VinylShapePlacement packed = detail::vinylShapePlacement(*item.shape);
             const quint8 lead = generation == GroupRecordGeneration::Current
                 && (previousWasGroup || previousShapeMask) ? 0x01 : 0x00;
-            payload.append(packNativeShape(packed, center, lead, previousSiblingId.isEmpty(), generation));
+            payload.append(packNativeShape(ctx, packed, center, lead, previousSiblingId.isEmpty()));
             previousWasGroup = false;
             previousGroupDepth = 0;
             previousShapeMask = packed.mask;
@@ -454,12 +457,12 @@ QByteArray buildGroupPayload(const ExportContext &ctx, bool centerArtwork, doubl
 } // namespace
 
 QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &spriteSize,
-                             GroupRecordGeneration generation, bool centerArtwork) {
-    return buildGroupPayload({project, spriteSize, generation}, centerArtwork, 1.0);
+                              GroupRecordGeneration generation, bool centerArtwork, ShapeCatalogue catalogue) {
+    return buildGroupPayload({project, spriteSize, generation, false, catalogue}, centerArtwork, 1.0);
 }
 
-QByteArray buildLegacyLiverySection(const Project &section, double scale) {
-    return buildGroupPayload({section, {}, GroupRecordGeneration::First, true}, false, scale);
+QByteArray buildLegacyLiverySection(const Project &section, double scale, ShapeCatalogue catalogue) {
+    return buildGroupPayload({section, {}, GroupRecordGeneration::First, true, catalogue}, false, scale);
 }
 
 } // namespace fls

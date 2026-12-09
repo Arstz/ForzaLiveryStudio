@@ -88,8 +88,8 @@ shape or terminal group child, while inherited mask-group state remains
 authoritative. Every shape inheriting a `60` group carries an explicit `01 02`
 lead, including the group's first shape.
 
-Native group-transform state carries the preceding direct shape's mask bit.
-The encoder derives this bit from sibling mask state when selecting the
+Native group-transform state carries the trailing mask bit of the preceding
+sibling's terminal shape. The encoder derives this bit when selecting the
 destination record framing.
 
 For FH4, FH5, and FH6, a shape following a group begins with one state byte

@@ -499,7 +499,7 @@ double nativeArtworkScale(const scene::Layer &layer, const Matrix3 &adjustment) 
     return std::ceil(scale);
 }
 
-QByteArray earlyArtwork(const Project &project, const ExportProfile &profile,
+QByteArray earlyArtwork(const Project &project, const ExportProfile &profile, ShapeCatalogue catalogue,
                         std::array<int, 11> &counts) {
     QByteArray artwork("gyvl", 4);
     artwork.append(QByteArray(8, '\0'));
@@ -523,7 +523,7 @@ QByteArray earlyArtwork(const Project &project, const ExportProfile &profile,
                 section.root = std::unique_ptr<scene::Group>(
                     static_cast<scene::Group *>(section.root->takeAt(0).release()));
             }
-            artwork.append(buildLegacyLiverySection(section, scale));
+            artwork.append(buildLegacyLiverySection(section, scale, catalogue));
         }
         if (slot + 1 < profile.sectionCount) {
             detail::VinylBoundary boundary;
@@ -537,11 +537,11 @@ QByteArray earlyArtwork(const Project &project, const ExportProfile &profile,
     return artwork;
 }
 
-QByteArray nativeArtwork(const Project &project, const ExportProfile &profile,
+QByteArray nativeArtwork(const Project &project, const ExportProfile &profile, ShapeCatalogue catalogue,
                          std::array<int, 11> &counts, bool keepIncompatibleShapes, bool neutralBlankBoundaries) {
     const Project artworkProject = nativeArtworkProject(project, profile);
     if (profile.liveryVersion <= kLastEarlyLiveryVersion) {
-        return earlyArtwork(artworkProject, profile, counts);
+        return earlyArtwork(artworkProject, profile, catalogue, counts);
     }
 
     return buildLiveryGyvlForSectionCount(artworkProject, profile.sectionCount, &counts,
@@ -560,7 +560,8 @@ QByteArray nativeLiveryPayload(const Project &project, ExportGameVersion game,
     const bool early = profile.liveryVersion <= kLastEarlyLiveryVersion;
     const bool tagged = profile.liveryVersion != 2;
     const QByteArray paint = encodePositionalPaint(project, profile.paintRecordCount, exportGameCode(game));
-    const QByteArray artwork = nativeArtwork(project, profile, counts, keepIncompatibleShapes, horizon5);
+    const QByteArray artwork = nativeArtwork(project, profile, exportShapeCatalogue(game),
+                                             counts, keepIncompatibleShapes, horizon5);
     QByteArray payload("vlrc", 4);
     QByteArray sourceEntries;
     const QByteArray &source = project.liverySource;
@@ -698,7 +699,8 @@ NativeAssetData encodeNativeGroup(const Project &project, const QString &outputF
         throw std::runtime_error("too many group shapes for header metadata");
     }
     artwork.sourceDecPrefix.clear();
-    const QByteArray payload = buildNestedPayload(artwork, spriteSize, exportProfile(game).groupGeneration);
+    const QByteArray payload = buildNestedPayload(artwork, spriteSize, exportProfile(game).groupGeneration,
+                                                 true, exportShapeCatalogue(game));
     const QByteArray header = nativeHeader(project, game, static_cast<quint32>(count),
                                          destinationCreatorTag(project, outputFolder), outputFolder);
 

@@ -96,6 +96,10 @@ QString wgsPathSettingsKey(ExportGameVersion game) {
     }
 }
 
+QString azimuthPathSettingsKey(ExportGameVersion game) {
+    return QStringLiteral("export/azimuth%1Profile").arg(fls::exportGameCode(game));
+}
+
 void sizeWarningChoice(QComboBox &choice) {
     QStyleOptionComboBox option;
 
@@ -309,6 +313,21 @@ public:
         folderHint_->setWordWrap(true);
         layout->addWidget(folderHint_);
 
+        azimuthOptions_ = new QGroupBox(QStringLiteral("Export to an Azimuth save profile"), this);
+        azimuthOptions_->setCheckable(true);
+        azimuthOptions_->setChecked(false);
+        auto *azimuthForm = new QFormLayout(azimuthOptions_);
+        auto *azimuthRow = new QHBoxLayout();
+        azimuthProfileEdit_ = new QLineEdit(azimuthOptions_);
+        azimuthProfileEdit_->setPlaceholderText(QStringLiteral("player-1 or User_… folder"));
+        azimuthProfileEdit_->setClearButtonEnabled(true);
+        auto *azimuthBrowse = new QPushButton(QStringLiteral("Browse…"), azimuthOptions_);
+        azimuthBrowse->setAutoDefault(false);
+        azimuthRow->addWidget(azimuthProfileEdit_, 1);
+        azimuthRow->addWidget(azimuthBrowse);
+        azimuthForm->addRow(QStringLiteral("Save profile"), azimuthRow);
+        layout->addWidget(azimuthOptions_);
+
         wgsOptions_ = new QGroupBox(QStringLiteral("WGS save profile"), this);
         auto *wgsForm = new QFormLayout(wgsOptions_);
         auto *indexRow = new QHBoxLayout();
@@ -356,6 +375,9 @@ public:
             }
         });
         connect(browse_, &QPushButton::clicked, this, [this]() { browseDirectory(); });
+        connect(azimuthBrowse, &QPushButton::clicked, this, [this]() { browseAzimuthProfile(); });
+        connect(azimuthOptions_, &QGroupBox::toggled, this, [this]() { updateFormat(); });
+        connect(azimuthProfileEdit_, &QLineEdit::textChanged, this, [this]() { updateDestination(); });
         connect(indexBrowse, &QPushButton::clicked, this, [this]() { browseIndex(); });
         connect(indexEdit_, &QLineEdit::textChanged, this, [this]() {
             gameClosed_->setChecked(false);
@@ -400,6 +422,7 @@ public:
         selected.gameVersion = static_cast<ExportGameVersion>(gameVersion_->currentData().toInt());
         selected.containerFormat = selectedFormat();
         selected.wgsTarget = wgsTarget_;
+        selected.azimuthTarget = azimuthTarget_;
         selected.layerChoices = {maskWarning_.keepsWarning(), logoWarning_.keepsWarning(),
                                   shapeWarning_.keepsWarning()};
         selected.layerChoices.remapShapes = shapeWarning_.remapsWarning();
@@ -480,6 +503,10 @@ private:
             || selectedFormat() == ExportContainerFormat::WgsFh5ToMotorsport;
     }
 
+    bool azimuthAvailable(ExportGameVersion game) const {
+        return selectedFormat() == ExportContainerFormat::PgsFolder && fls::supportsAzimuthExport(game);
+    }
+
     void updateFormatOptions(int preferredFormat) {
         const QSignalBlocker blocker(containerFormat_);
         const auto game = static_cast<ExportGameVersion>(gameVersion_->currentData().toInt());
@@ -501,6 +528,8 @@ private:
         const auto game = static_cast<ExportGameVersion>(gameVersion_->currentData().toInt());
         const bool xbox360 = fls::isXbox360ExportGame(game);
         const bool wgs = wgsSelected();
+        const bool azimuth = azimuthAvailable(game);
+        const bool useAzimuth = azimuth && azimuthOptions_->isChecked();
         const bool importProfile = selectedFormat() == ExportContainerFormat::WgsFh5ToMotorsport;
         const QSignalBlocker gameClosedBlocker(gameClosed_);
 
@@ -525,9 +554,19 @@ private:
             gameClosed_->setChecked(false);
             wgsActive_ = wgs;
         }
-        directoryEdit_->setEnabled(!wgs);
-        browse_->setEnabled(!wgs);
-        folderHint_->setVisible(!wgs && !xbox360);
+        if (azimuth && azimuthPathGame_ != game) {
+            const QSignalBlocker blocker(azimuthProfileEdit_);
+            if (azimuthPathGame_) {
+                azimuthPaths_.insert(*azimuthPathGame_, azimuthProfileEdit_->text());
+            }
+            azimuthPathGame_ = game;
+            azimuthProfileEdit_->setText(azimuthPaths_.value(game,
+                QSettings().value(azimuthPathSettingsKey(game)).toString()));
+        }
+        directoryEdit_->setEnabled(!wgs && !useAzimuth);
+        browse_->setEnabled(!wgs && !useAzimuth);
+        folderHint_->setVisible(!wgs && !xbox360 && !useAzimuth);
+        azimuthOptions_->setVisible(azimuth);
         wgsOptions_->setVisible(wgs);
         gameClosed_->setText(QStringLiteral("%1 is closed and cloud synchronization has finished")
             .arg(gameVersion_->currentText()));
@@ -544,6 +583,17 @@ private:
             nullptr, QFileDialog::DontUseNativeDialog);
         if (!path.isEmpty()) {
             indexEdit_->setText(QDir::toNativeSeparators(path));
+        }
+    }
+
+    void browseAzimuthProfile() {
+        const QString current = QDir::fromNativeSeparators(azimuthProfileEdit_->text().trimmed());
+        const QString start = QFileInfo(current).isDir() ? current : destinationDirectory();
+        const QString folder = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("Select Azimuth Save Profile"), start,
+            QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+        if (!folder.isEmpty()) {
+            azimuthProfileEdit_->setText(QDir::toNativeSeparators(folder));
         }
     }
 
@@ -570,6 +620,7 @@ private:
             || !supportsExportContainer(game, selectedFormat(), livery_);
 
         wgsTarget_.reset();
+        azimuthTarget_.reset();
         if (unsupportedFormat) {
             setUiState(hint_, QStringLiteral("error"));
             hint_->setText(QStringLiteral("Choose a container format supported by %1.").arg(gameVersion_->currentText()));
@@ -600,6 +651,21 @@ private:
             }
             return;
         }
+        if (azimuthAvailable(game) && azimuthOptions_->isChecked()) {
+            const QString path = QDir::fromNativeSeparators(azimuthProfileEdit_->text().trimmed());
+            buttons_->button(QDialogButtonBox::Save)->setEnabled(false);
+            try {
+                azimuthTarget_ = fls::inspectAzimuthProfile(path, game);
+                const bool validCar = !livery_ || carId_ > 0;
+                buttons_->button(QDialogButtonBox::Save)->setEnabled(validCar);
+                hint_->setText(validCar
+                    ? QStringLiteral("Close Azimuth before exporting to the save profile.")
+                    : QStringLiteral("Choose the livery’s target car before exporting to Azimuth."));
+            } catch (const std::exception &error) {
+                hint_->setText(QString::fromUtf8(error.what()));
+            }
+            return;
+        }
         const QString directory = destinationDirectory();
         const bool valid = !directory.isEmpty() && QDir::isAbsolutePath(directory)
             && QFileInfo(directory).isDir();
@@ -613,6 +679,7 @@ private:
     QLineEdit *directoryEdit_ = nullptr;
     QLineEdit *indexEdit_ = nullptr;
     QLineEdit *profileEdit_ = nullptr;
+    QLineEdit *azimuthProfileEdit_ = nullptr;
     QComboBox *gameVersion_ = nullptr;
     QComboBox *containerFormat_ = nullptr;
     QLabel *hint_ = nullptr;
@@ -623,13 +690,17 @@ private:
     QLabel *folderHint_ = nullptr;
     QPushButton *browse_ = nullptr;
     QGroupBox *wgsOptions_ = nullptr;
+    QGroupBox *azimuthOptions_ = nullptr;
     QCheckBox *gameClosed_ = nullptr;
     QDialogButtonBox *buttons_ = nullptr;
     QPushButton *remappingsButton_ = nullptr;
     QString pgsDirectory_;
     QMap<ExportGameVersion, QString> wgsPaths_;
+    QMap<ExportGameVersion, QString> azimuthPaths_;
     std::optional<fls::WgsExportTarget> wgsTarget_;
+    std::optional<fls::AzimuthExportTarget> azimuthTarget_;
     std::optional<ExportGameVersion> wgsPathGame_;
+    std::optional<ExportGameVersion> azimuthPathGame_;
     std::function<fls::ExportLayerWarnings(ExportGameVersion)> layerWarnings_;
     QHash<quint16, quint64> incompatibleShapes_;
     QMap<ExportGameVersion, QHash<quint16, quint16>> shapeRemappings_;
@@ -648,6 +719,10 @@ void rememberExportSelection(const ExportAssetSelection &selection) {
     if (selection.wgsTarget) {
         settings.setValue(wgsPathSettingsKey(selection.gameVersion),
                           QDir::toNativeSeparators(selection.wgsTarget->indexPath));
+    }
+    if (selection.azimuthTarget) {
+        settings.setValue(azimuthPathSettingsKey(selection.gameVersion),
+                          QDir::toNativeSeparators(selection.azimuthTarget->profilePath));
     }
 }
 

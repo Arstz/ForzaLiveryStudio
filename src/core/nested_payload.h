@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core_types.h"
+#include "shape_registry.h"
 
 #include <QByteArray>
 #include <QSizeF>
@@ -19,7 +19,8 @@ enum class GroupRecordGeneration : quint8 {
 
 QByteArray buildNestedPayload(const Project &project, const SpriteSizeFn &spriteSize = {},
                              GroupRecordGeneration generation = GroupRecordGeneration::Current,
-                             bool centerArtwork = true);
-QByteArray buildLegacyLiverySection(const Project &section, double scale);
+                             bool centerArtwork = true,
+                             ShapeCatalogue catalogue = ShapeCatalogue::XboxOnePc);
+QByteArray buildLegacyLiverySection(const Project &section, double scale, ShapeCatalogue catalogue);
 
 } // namespace fls

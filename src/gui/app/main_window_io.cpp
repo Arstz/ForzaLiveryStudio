@@ -726,7 +726,8 @@ bool MainWindow::loadImportedProject(const std::function<fls::Project()> &load,
 
 bool MainWindow::exportFolderImpl(const QString &folder, fls::ExportGameVersion game,
                                   const fls::ExportLayerChoices &choices, QString *error,
-                                  const fls::WgsExportTarget *wgsTarget) {
+                                 const fls::WgsExportTarget *wgsTarget,
+                                 const fls::AzimuthExportTarget *azimuthTarget) {
     if (!state_->hasProject_) {
         if (error != nullptr) {
             *error = QStringLiteral("no project is loaded");
@@ -760,8 +761,9 @@ bool MainWindow::exportFolderImpl(const QString &folder, fls::ExportGameVersion 
         const fls::SpriteSizeFn spriteSize = [&geometry](quint16 id) {
             return geometry.shapeSize(static_cast<int>(id));
         };
-        if (wgsTarget != nullptr) {
-            const QSize thumbnailSize = wgsTarget->thumbnailSize();
+        if (wgsTarget != nullptr || azimuthTarget != nullptr) {
+            const QSize thumbnailSize = wgsTarget != nullptr ? wgsTarget->thumbnailSize()
+                : fls::azimuthThumbnailSize(exportProject.isLivery);
             QImage thumb;
             if (exportProject.isLivery) {
                 thumb = renderLiveryThumbnail(thumbnailSize);
@@ -773,6 +775,14 @@ bool MainWindow::exportFolderImpl(const QString &folder, fls::ExportGameVersion 
                 thumb = renderProjectPreviewImage(exportProject, thumbnailSize);
             }
             exportProject.headerMetadata = effectiveHeaderMetadata(exportProject, creatorName_);
+            if (azimuthTarget != nullptr) {
+                exportProject.headerMetadata->creatorName = creatorName_;
+                const QString revision = fls::exportAzimuthAsset(
+                    *azimuthTarget, std::move(exportProject), thumb, spriteSize, choices);
+                canvasStatusBar_->showMessage(QStringLiteral("Exported Azimuth revision %1")
+                    .arg(QDir::toNativeSeparators(revision)), 15000);
+                return true;
+            }
             const fls::WgsAppendResult result = fls::exportWgsAsset(
                 *wgsTarget, std::move(exportProject), thumb, spriteSize, choices);
             canvasStatusBar_->showMessage(QStringLiteral("Added %1. Backup saved to %2")
@@ -1383,15 +1393,16 @@ void MainWindow::exportDialog() {
         }
     }
     const QString folder = selection->directory;
-    if (format == ExportContainerFormat::PgsFolder) {
+    if (format == ExportContainerFormat::PgsFolder && !selection->azimuthTarget) {
         rememberImportDirectory(folder, QStringLiteral("exportFolder"));
         rememberImportDirectory(folder, QStringLiteral("exportNested"));
     }
 
     QString error;
     const fls::WgsExportTarget *wgsTarget = selection->wgsTarget ? &*selection->wgsTarget : nullptr;
+    const fls::AzimuthExportTarget *azimuthTarget = selection->azimuthTarget ? &*selection->azimuthTarget : nullptr;
     const auto encodingGame = wgsTarget != nullptr ? wgsTarget->encodingGame() : selection->gameVersion;
-    if (!exportFolderImpl(folder, encodingGame, selection->layerChoices, &error, wgsTarget)) {
+    if (!exportFolderImpl(folder, encodingGame, selection->layerChoices, &error, wgsTarget, azimuthTarget)) {
         QMessageBox::critical(this, QStringLiteral("Export failed"), error);
         return;
     }

@@ -1,4 +1,5 @@
 #include "binary_io.h"
+#include "azimuth_save_writer.h"
 #include "cgroup_codec.h"
 #include "game_export.h"
 #include "header_codec.h"
@@ -14,6 +15,7 @@
 
 #include <QtCore>
 #include <QtEndian>
+#include <QImage>
 
 #include <array>
 #include <cmath>
@@ -135,6 +137,100 @@ void testExportWarningChoices() {
         require(count({true, true, true}) == 4, context + " keep all warned layers");
         require(shapeCount(*project.root) == 5 && fls::exportMaskedLayerCount(project) == 1,
                 context + " export choices must not mutate the project");
+    }
+}
+
+void testHorizon2ShapeIds() {
+    using Game = fls::ExportGameVersion;
+    const std::array<quint16, 5> editorIds{101, 2001, 3001, 1201, 1240};
+    fls::Project livery = makeLivery(1);
+    fls::Project vinylGroup;
+    auto &section = static_cast<fls::scene::Group &>(*livery.root->children.front());
+    section.takeAt(0);
+    for (const quint16 id : editorIds) {
+        auto shape = makeShape(id);
+        shape->setVectorShape(id);
+        vinylGroup.root->append(shape->clone());
+        section.append(std::move(shape));
+    }
+
+    const auto expectWireIds = [](const QByteArray &bytes, const fls::detail::VinylRecordStream &stream,
+                                  const QVector<quint16> &expected, const QString &label) {
+        require(stream.complete, label + " framing");
+        QVector<quint16> ids;
+        for (const auto &record : stream.records) {
+            if (record.group) {
+                for (const auto &shape : record.group->shapes) {
+                    require(shape.size() == 31 && bytes.at(shape.start) == '\x01', label + " shape framing");
+                    ids.push_back(qFromLittleEndian<quint16>(bytes.constData() + shape.start + 1));
+                }
+            }
+        }
+        require(ids == expected, label + " wire IDs");
+    };
+    for (const auto game : {Game::Horizon2, Game::Horizon3}) {
+        const QVector<quint16> expected = game == Game::Horizon2
+            ? QVector<quint16>{101, 2000, 3000, 1201, 1240} : QVector<quint16>{101, 2001, 3001};
+        const QString label = fls::exportGameCode(game);
+        const auto liveryData = fls::encodeNativeGameAsset(livery, game, {}, {});
+        const auto payload = fls::parseLiveryAsset(liveryData.artwork);
+        expectWireIds(payload.body, fls::detail::readVinylRecordStream(payload.body, true), expected,
+                      label + " livery");
+        const auto groupData = fls::encodeNativeGameAsset(vinylGroup, game, {}, {});
+        const auto groupBytes = fls::inflateContainer(groupData.artwork);
+        expectWireIds(groupBytes, fls::detail::readStandaloneVinylRecords(groupBytes), expected,
+                      label + " vinyl group");
+    }
+}
+
+void testAzimuthSaveExports(const QString &root) {
+    using Game = fls::ExportGameVersion;
+    const std::array titles{
+        std::pair{Game::Horizon2, "1A96545B"}, std::pair{Game::Horizon2, "5A9771A4"},
+        std::pair{Game::Horizon3, "4CE1DFAB"}, std::pair{Game::Motorsport5, "7B35D917"},
+        std::pair{Game::Motorsport6, "64F9397E"},
+    };
+    QImage thumbnail(64, 64, QImage::Format_RGBA8888);
+    thumbnail.fill(Qt::blue);
+    for (const auto &[game, title] : titles) {
+        const QString slot = QDir(root).filePath(QStringLiteral("azimuth/titles/%1/saves/player-1").arg(title));
+        const QString profile = QDir(slot).filePath(QStringLiteral("User_9000000000000"));
+        require(QDir().mkpath(QDir(profile).filePath(QStringLiteral("revisions"))), "Azimuth profile fixture");
+        const auto target = fls::inspectAzimuthProfile(slot, game);
+        require(target.profilePath == profile, "Azimuth profile selection");
+        for (const bool livery : {false, true}) {
+            fls::Project project = livery ? makeLivery(1) : fls::Project{};
+            project.name = QStringLiteral("Revision test");
+            if (!livery) {
+                project.root->append(makeShape(0));
+            }
+            const QString first = fls::exportAzimuthAsset(target, project, thumbnail, {}, {});
+            require(first.endsWith(QStringLiteral("/revisions/0000000000000001")), "Azimuth first revision");
+            const QDir firstRevision(first);
+            const QByteArray firstCommit = readFile(firstRevision.filePath(QStringLiteral("commit")));
+            const auto header = fls::parseHeader(readFile(firstRevision.filePath(QStringLiteral("data/header"))));
+            require(header.creatorTag == QByteArray::fromHex("0000000000000900"), "Azimuth profile identity");
+            require(firstCommit.startsWith(livery ? "Azimuth complete save revision v2\nblobs 4\n"
+                                                 : "Azimuth complete save revision v2\nblobs 3\n"),
+                    "Azimuth commit framing");
+            if (livery) {
+                require(readFile(firstRevision.filePath(QStringLiteral("data/bigThumb.png")))
+                            == readFile(firstRevision.filePath(QStringLiteral("data/smallThumb.png"))),
+                        "Azimuth thumbnail copy");
+            } else {
+                const QString thumb = game == Game::Horizon3 ? QStringLiteral("data/thumb")
+                                                            : QStringLiteral("data/thumb.png");
+                require(QFileInfo::exists(firstRevision.filePath(thumb)), "Azimuth group thumbnail");
+            }
+            auto &artwork = livery ? static_cast<fls::scene::Group &>(*project.root->children.front())
+                                  : *project.root;
+            artwork.append(makeShape(1));
+            const QString second = fls::exportAzimuthAsset(target, project, thumbnail, {}, {});
+            require(second == first.chopped(1) + QLatin1Char('2'), "Azimuth append to the same asset");
+            require(readFile(firstRevision.filePath(QStringLiteral("commit"))) == firstCommit
+                        && readFile(QDir(second).filePath(QStringLiteral("commit"))) != firstCommit,
+                    "Azimuth earlier revision preserved");
+        }
     }
 }
 
@@ -1021,6 +1117,9 @@ void testIncompatibleShapes(const QString &root) {
             }
         } else {
             expected += {2101, 2240, 2301, 3840};
+            if (game == Game::Horizon2) {
+                expected.append(1240);
+            }
             if (game != Game::Motorsport2023) {
                 expected.append(2633);
             }
@@ -1602,7 +1701,7 @@ void testMotorsportSamples(const QString &sampleRoot, const QString &outputRoot)
     qInfo() << "Motorsport physical samples:" << checked << "records:" << records;
 }
 
-void testHorizonLiveryShapeToGroupMasks(const QString &root) {
+void testModernLiveryGroupTransitionMasks(const QString &root) {
     for (const auto game : {fls::ExportGameVersion::Horizon6, fls::ExportGameVersion::Horizon4,
             fls::ExportGameVersion::Horizon5, fls::ExportGameVersion::Motorsport2023}) {
         for (const bool nested : {false, true}) {
@@ -1614,16 +1713,23 @@ void testHorizonLiveryShapeToGroupMasks(const QString &root) {
                 auto first = makeShape(0);
                 first->color = {0, 0, 0, 255};
                 first->mask = masked;
+                auto middle = std::make_unique<fls::scene::Group>();
+                middle->append(makeShape(1));
+                auto terminal = makeShape(2);
+                terminal->color = {0, 0, 0, 255};
+                terminal->mask = masked;
+                middle->append(std::move(terminal));
                 auto following = std::make_unique<fls::scene::Group>();
-                following->append(makeShape(1));
-                following->append(makeShape(2));
+                following->append(makeShape(3));
+                following->append(makeShape(4));
                 auto &parent = nested ? *container : section;
                 parent.append(std::move(first));
+                parent.append(std::move(middle));
                 parent.append(std::move(following));
                 if (nested) {
                     section.append(std::move(container));
                 }
-                const QString label = QStringLiteral("shape-to-group-mask-%1-%2-%3")
+                const QString label = QStringLiteral("group-transition-mask-%1-%2-%3")
                     .arg(static_cast<int>(game)).arg(nested).arg(masked);
                 const QString folder = QDir(root).filePath(label);
                 fls::exportGameLivery(project, folder, game);
@@ -1897,8 +2003,8 @@ int main(int argc, char *argv[]) {
         testThinShearedArtwork(temporary.path());
         qInfo() << "Testing Horizon livery group boundaries";
         testHorizonLiveryGroupBoundaries(temporary.path());
-        qInfo() << "Testing livery shape-to-group masks";
-        testHorizonLiveryShapeToGroupMasks(temporary.path());
+        qInfo() << "Testing livery group transition masks";
+        testModernLiveryGroupTransitionMasks(temporary.path());
         qInfo() << "Testing generated groups";
         testGroups(temporary.path());
         qInfo() << "Testing Xbox 360 assets";
@@ -1910,6 +2016,8 @@ int main(int argc, char *argv[]) {
         qInfo() << "Testing destination shape compatibility";
         testIncompatibleShapes(temporary.path());
         testExportWarningChoices();
+        testHorizon2ShapeIds();
+        testAzimuthSaveExports(temporary.path());
         testShapeCatalogueRemapping(temporary.path());
         testCorrectedXbox360Frames();
         testFittedShapeRemapping(temporary.path());

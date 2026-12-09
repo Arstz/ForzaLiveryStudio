@@ -244,6 +244,9 @@ provide the outline directly.
   wgs version it supports.
 - **File and folder exports.** **PGS / asset folder** writes the artwork
   files to an asset folder and reports its path in the status bar.
+  For supported Azimuth titles, enable **Export to an Azimuth save profile**
+  and select the profile folder. Each export writes a new revision and preserves
+  earlier revisions. Close Azimuth before exporting to the save profile.
   **Xbox 360 plaintext file** writes an unencrypted native file.
   **Xbox 360 encrypted file** is available for supported games and asset
   types and asks for profile details. Write encrypted for a console-compatible

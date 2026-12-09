@@ -40,12 +40,14 @@ constexpr std::array kCatalogues = {
     CatalogueEntry{"FM2", "Forza Motorsport 2"},
     CatalogueEntry{"FM3", "Forza Motorsport 3"},
     CatalogueEntry{"FM4FH1", "Forza Motorsport 4 / Forza Horizon 1"},
+    CatalogueEntry{"FH2", "Forza Horizon 2"},
 };
 
 struct CatalogueData {
     QHash<quint16, quint16> shapes;
     QHash<quint16, quint16> matches;
     QHash<quint16, QVector<quint16>> remaps;
+    QHash<quint16, quint16> wireAliases;
 };
 
 struct ShapeCatalogues {
@@ -86,12 +88,19 @@ const ShapeCatalogues &catalogueData() {
         for (int index = 0; index < static_cast<int>(kCatalogues.size()); ++index) {
             const auto object = root.value(QLatin1String(kCatalogues[index].code)).toObject();
             auto &catalogue = result.games[index];
+            if (index == catalogueIndex(fls::ShapeCatalogue::Horizon2)) {
+                catalogue = result.games[catalogueIndex(fls::ShapeCatalogue::XboxOnePc)];
+            }
             const auto shapes = object.value(QStringLiteral("shapes")).toObject();
             const auto matches = object.value(QStringLiteral("matches")).toObject();
             for (auto it = shapes.constBegin(); it != shapes.constEnd(); ++it) {
-                const quint16 native = it.key().toUShort();
+                const quint16 wireId = it.key().toUShort();
+                const quint16 native = fls::detail::canonicalShapeId(wireId);
                 const auto editor = static_cast<quint16>(it.value().toInt());
                 catalogue.shapes.insert(native, editor);
+                if (wireId != native) {
+                    catalogue.wireAliases.insert(native, wireId);
+                }
                 if (native != editor) {
                     result.nativeIds.insert(editor, native);
                 }
@@ -146,6 +155,7 @@ constexpr ShapeRange kShapeRanges[] = {
     {0x02bd, 0x02e4, "Paint_Splats"},
     {0x0321, 0x0348, "Tribal"},
     {0x0385, 0x03ac, "Nature"},
+    {1201, 1240, "Convection_Lowercase"},
     {0x0515, 0x053c, "Upper_Letters_2"},
     {0x0579, 0x05a0, "Lower_Letters_2"},
     {0x05dd, 0x0604, "Upper_Letters_3"},
@@ -196,6 +206,9 @@ QString shapeCatalogueLabel(ShapeCatalogue catalogue) {
 }
 
 ShapeCatalogue shapeCatalogueForGame(const QString &game) {
+    if (game == QStringLiteral("FH2")) {
+        return ShapeCatalogue::Horizon2;
+    }
     if (game == QStringLiteral("FM2")) {
         return ShapeCatalogue::Motorsport2;
     }
@@ -242,6 +255,10 @@ quint16 nativeShapeId(quint16 editorId) {
     }
 
     return catalogueData().nativeIds.value(canonical, canonical);
+}
+
+quint16 catalogueWireShapeId(ShapeCatalogue catalogue, quint16 nativeId) {
+    return catalogueData().games[catalogueIndex(catalogue)].wireAliases.value(nativeId, nativeId);
 }
 
 quint16 matchingCatalogueShape(quint16 editorId, ShapeCatalogue catalogue) {
