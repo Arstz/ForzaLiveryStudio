@@ -271,6 +271,32 @@ bool testGeneration2MaskFraming() {
                            "generation-2 terminal framing set mask state");
 }
 
+bool testGeneration2CurrentShapeRecords() {
+    for (const bool framedSecondShape : {false, true}) {
+        const QByteArray payload = makePayload(
+            kGeneration2Marker, kGeneration3ShapeMarker,
+            kGeneration2TransformTerminator, framedSecondShape, false);
+        const fls::VinylGroup root = fls::decodeGroup(payload, nullptr);
+        QVector<const fls::VinylShape *> shapes;
+        collectShapes(root, shapes);
+        if (root.items.size() != kRootChildCount || !root.items.front().isShape()
+            || root.items.back().isShape() != framedSecondShape
+            || shapes.size() != kRootChildCount || !fls::validateTree(root).isEmpty()) {
+            qCritical() << "generation-2 current shape hierarchy" << framedSecondShape << shapes.size();
+            return false;
+        }
+        if (!framedSecondShape) {
+            const auto &group = *std::get<fls::VinylGroupPtr>(root.items.back().value);
+            if (group.px != 32.0 || group.py != -16.0) {
+                qCritical() << "generation-2 current shape placement" << group.px << group.py;
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool testGeneration3TrailingMasks() {
     const QByteArray transformPayload = makePayload(
         kGeneration3Marker, kGeneration3ShapeMarker,
@@ -535,7 +561,8 @@ int main(int argc, char *argv[]) {
         }
     }
     return testGeneration1MarkerlessRoot()
-        && testGeneration2MaskFraming() && testGeneration3TrailingMasks()
+        && testGeneration2MaskFraming() && testGeneration2CurrentShapeRecords()
+        && testGeneration3TrailingMasks()
         && testShapeIdAliases() && testStandaloneTransformTrailer()
         && testLiveryLockedTransformFrames() && testUnmarkedLegacyLiveryTransform(QByteArray(1, '\0'))
         && testUnmarkedLegacyLiveryTransform(QByteArray::fromHex("011122334455667788"))

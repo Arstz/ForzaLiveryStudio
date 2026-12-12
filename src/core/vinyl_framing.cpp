@@ -460,13 +460,14 @@ VinylRecordStream readStandaloneVinylRecords(const QByteArray &data) {
         return {};
     }
 
-    const auto stream = RecordReader(data, generation < 3, generation).standalone();
-    if (stream.complete || generation < 3) {
+    const bool legacyShapes = generation < 3;
+    const auto stream = RecordReader(data, legacyShapes, generation).standalone();
+    if (stream.complete || generation == 1) {
         return stream;
     }
-    const auto legacy = RecordReader(data, true, generation).standalone();
+    const auto alternate = RecordReader(data, !legacyShapes, generation).standalone();
 
-    return legacy.complete ? legacy : stream;
+    return alternate.complete ? alternate : stream;
 }
 
 std::optional<VinylPhysicalGroup> readVinylChildBlock(const QByteArray &data, int pos, bool legacy) {
