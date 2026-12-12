@@ -144,7 +144,7 @@ public:
                           std::vector<Score> *scores) = 0;
 };
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 std::unique_ptr<GpuScorer> createGpuScorer(const std::vector<Edge> &edges);
 #endif
 

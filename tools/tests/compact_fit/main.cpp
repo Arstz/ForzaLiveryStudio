@@ -14,6 +14,7 @@
 #include "profile_fit_selection.h"
 #include "compact_fit_quality.h"
 #include "compact_fit_gpu_rank.h"
+#include "fill_gpu_backend.h"
 #include "compact_fit_budget.h"
 #include "compact_fit_reduction.h"
 #include "greedy_cover.h"
@@ -2246,7 +2247,7 @@ void coverageRepairTests(const QVector<gui::catalog::Primitive> &catalog) {
     QTextStream(stdout) << "Residual repair, coverage guards, reference calibration and boundary retention passed\n";
 }
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 void gpuRasterRankTests() {
     const std::vector<gui::compact::gpu::MaskWord> maskWords{
         {0, 0b0011}, {1, 0b0001}, {0, 0b0110}, {1, 0b0010}};
@@ -2261,7 +2262,7 @@ void gpuRasterRankTests() {
         && bitmask->score(&maskCounts) && maskCounts[0].cells == 0
         && maskCounts[0].boundary == 0 && maskCounts[1].cells == 1
         && maskCounts[1].boundary == 1,
-        QStringLiteral("CUDA bitmask marginal counts or coverage update failed"));
+        QStringLiteral("GPU bitmask marginal counts or coverage update failed"));
     gui::compact::gpu::MaskGeometry maskGeometry;
     maskGeometry.points = {{0, 0}, {4, 0}, {4, 4}, {0, 4},
                            {4, 0}, {8, 0}, {8, 4}, {4, 4}};
@@ -2276,13 +2277,13 @@ void gpuRasterRankTests() {
         &rasterMasks, &witnessMasks, &rasterError)
         && rasterMasks == std::vector<std::uint64_t>{0x0f0f0f0f, 0xf0f0f0f0}
         && witnessMasks == std::vector<std::uint64_t>{0b001, 0b110},
-        QStringLiteral("CUDA profile grid rasterization changed pixel coverage"));
+        QStringLiteral("GPU profile grid rasterization changed pixel coverage"));
     require(gui::compact::gpu::rasterizeBitmasks(maskGeometry,
         {0, 0, 1, 8, 4}, {{7.5, 3.5}, {0.5, 0.5}, {4.5, 0.5}},
         &rasterMasks, &witnessMasks, &rasterError)
         && rasterMasks == std::vector<std::uint64_t>{0x0f0f0f0f, 0xf0f0f0f0}
         && witnessMasks == std::vector<std::uint64_t>{0b010, 0b101},
-        QStringLiteral("CUDA witness ordering changed pixel coverage"));
+        QStringLiteral("GPU witness ordering changed pixel coverage"));
     const gui::catalog::Polygons envelopePolygons{
         QPolygonF{{0, 0}, {20, 0}, {20, 20}, {0, 20}},
         QPolygonF{{6, 6}, {6, 14}, {14, 14}, {14, 6}}};
@@ -2317,7 +2318,7 @@ void gpuRasterRankTests() {
     std::string proofError;
     require(gui::compact::gpu::proveTransformContainment(gpuMask(envelopePolygons),
         gpuMask({probePolygon}), probeAffines, 0.0001, &proven, &proofError),
-        QStringLiteral("CUDA containment proof failed"));
+        QStringLiteral("GPU containment proof failed"));
     int provenCount = 0;
     for (int index = 0; index < static_cast<int>(proven.size()); ++index) {
         if (!proven[index]) {
@@ -2326,15 +2327,15 @@ void gpuRasterRankTests() {
         ++provenCount;
         require(gui::catalog::subtract({probeTransforms[index].map(probePolygon)},
             envelopePolygons).isEmpty(),
-            QStringLiteral("CUDA containment proof accepted a clipped placement"));
+            QStringLiteral("GPU containment proof accepted a clipped placement"));
     }
     require(provenCount > 0 && provenCount < static_cast<int>(proven.size()),
-        QStringLiteral("CUDA containment proof did not distinguish placements"));
+        QStringLiteral("GPU containment proof did not distinguish placements"));
     const QPolygonF enclosingHole{{0, 0}, {12, 0}, {12, 12}, {0, 12}};
     require(gui::compact::gpu::proveTransformContainment(gpuMask(envelopePolygons),
         gpuMask({enclosingHole}), {{1, 0, 0, 1, 4, 4}}, 0.0001,
         &proven, &proofError) && proven == std::vector<std::uint8_t>{0},
-        QStringLiteral("CUDA containment proof overlooked an interior hole"));
+        QStringLiteral("GPU containment proof overlooked an interior hole"));
     const std::vector<gui::compact::gpu::MaskPoint> radiusProbes{
         {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}};
     std::vector<gui::compact::gpu::MaskPoint> radiusCenters;
@@ -2350,7 +2351,7 @@ void gpuRasterRankTests() {
     require(gui::compact::gpu::fitContainmentRadii(gpuMask(envelopePolygons),
         radiusProbes, radiusCenters, radiusTransforms, 8.0, 12, 0.01,
         &parallelRadii, &proofError),
-        QStringLiteral("CUDA parallel radius search failed"));
+        QStringLiteral("GPU parallel radius search failed"));
     for (int index = static_cast<int>(radiusCenters.size()); index < 2048; ++index) {
         radiusCenters.push_back(radiusCenters[index % parallelRadii.size()]);
         radiusTransforms.push_back(radiusTransforms[index % parallelRadii.size()]);
@@ -2360,7 +2361,7 @@ void gpuRasterRankTests() {
         radiusProbes, radiusCenters, radiusTransforms, 8.0, 12, 0.01,
         &serialRadii, &proofError)
         && std::equal(parallelRadii.begin(), parallelRadii.end(), serialRadii.begin()),
-        QStringLiteral("CUDA parallel and serial radius searches disagree"));
+        QStringLiteral("GPU parallel and serial radius searches disagree"));
     const auto appendRectangle = [](gui::compact::gpu::Geometry *geometry,
                                     float left, float top, float right, float bottom) {
         const int pointOffset = static_cast<int>(geometry->points.size());
@@ -2382,10 +2383,10 @@ void gpuRasterRankTests() {
     std::vector<double> second;
     require(ranker && ranker->evaluate(pieces, &first)
         && ranker->evaluate(pieces, &second),
-        QStringLiteral("CUDA ownership ranking failed"));
+        QStringLiteral("GPU ownership ranking failed"));
     require(first == second && first.size() == 3
         && first[0] == first[2] && first[1] > first[0],
-        QStringLiteral("CUDA ownership ranking is unstable or incorrect"));
+        QStringLiteral("GPU ownership ranking is unstable or incorrect"));
     gui::compact::gpu::Geometry coverage;
     appendRectangle(&coverage, 0, 0, 45, 100);
     gui::compact::gpu::Geometry candidates;
@@ -2401,7 +2402,7 @@ void gpuRasterRankTests() {
         && ranker->evaluateAdditions(candidates, &first)
         && ranker->evaluateTransforms(primitive, transforms, &second)
         && first == second && first.size() == 2 && first[1] > first[0],
-        QStringLiteral("CUDA refinement ranking is unstable or incorrect"));
+        QStringLiteral("GPU refinement ranking is unstable or incorrect"));
     gui::compact::gpu::Geometry splitCoverage;
     appendRectangle(&splitCoverage, 0, 0, 49, 100);
     appendRectangle(&splitCoverage, 50, 0, 100, 100);
@@ -2413,23 +2414,23 @@ void gpuRasterRankTests() {
     require(ranker->prepareAdditionCoverage(splitCoverage)
         && ranker->evaluateAdditions(joinCandidates, &first, joinWeights)
         && first.size() == 2 && first[0] > first[1],
-        QStringLiteral("CUDA refinement ranking did not prefer a closed crack"));
+        QStringLiteral("GPU refinement ranking did not prefer a closed crack"));
     require(ranker->preparePlacementCoverage(candidates)
         && ranker->prepareReplacementCoverage(current)
         && ranker->commitReplacement(current, coverage),
-        QStringLiteral("CUDA persistent coverage update failed"));
+        QStringLiteral("GPU persistent coverage update failed"));
     const auto stats = ranker->stats();
     require(stats.error.empty() && stats.calls == 2
         && stats.refinementPreparations == 3 && stats.refinementCalls == 3
         && stats.persistentPreparations == 1 && stats.persistentCommits == 1
         && stats.columns > 0
         && stats.rows > 0 && stats.cellSize >= 1.0,
-        QStringLiteral("CUDA ownership ranking diagnostics are incomplete"));
+        QStringLiteral("GPU ownership ranking diagnostics are incomplete"));
     const gui::compact::gpu::AdditionWeights boundaryWeights{0.0, 0.0, 0.0, 0.0, 1.0};
     require(ranker->prepareAdditionCoverage(splitCoverage)
         && ranker->evaluateAdditions(joinCandidates, &first, boundaryWeights)
         && first[0] > 0.0 && first[1] == 0.0,
-        QStringLiteral("CUDA boundary ranking did not credit removed crack edges"));
+        QStringLiteral("GPU boundary ranking did not credit removed crack edges"));
     gui::compact::gpu::Geometry outer;
     appendRectangle(&outer, -10, -10, 110, 110);
     gui::compact::gpu::Geometry outwardCandidates;
@@ -2440,13 +2441,13 @@ void gpuRasterRankTests() {
     require(outwardRanker && outwardRanker->prepareAdditionCoverage({})
         && outwardRanker->evaluateAdditions(outwardCandidates, &first, boundaryWeights)
         && first[0] < 0.0 && first[1] < first[0],
-        QStringLiteral("CUDA boundary ranking ignored exposed edges outside the target"));
+        QStringLiteral("GPU boundary ranking ignored exposed edges outside the target"));
     gui::compact::gpu::Geometry outwardPrimitive;
     appendRectangle(&outwardPrimitive, 0, 0, 2, 80);
     require(outwardRanker->evaluateTransforms(outwardPrimitive,
         {{1, 0, 0, 1, 100, 10}, {1, 0, 0, 1, 106, 10}}, &second, boundaryWeights)
         && first == second,
-        QStringLiteral("CUDA transformed boundary ranking disagrees with emitted geometry"));
+        QStringLiteral("GPU transformed boundary ranking disagrees with emitted geometry"));
 
 }
 #endif
@@ -3152,7 +3153,10 @@ void preparedGeometryTests() {
 }
 
 void rasterMaskIndexTests() {
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
+    if (gui::fill::gpuBackend() == gui::fill::GpuBackend::Cpu) {
+        return;
+    }
     for (const QString &fixture : {QStringLiteral("tools/tests/fixtures/compact_fit_cornered_interior.json"),
              QStringLiteral("tools/tests/fixtures/compact_fit_small_contour.json")}) {
         const auto region = gui::catalog::buildRegion(readRequest(fixture), {});
@@ -3168,8 +3172,9 @@ void rasterMaskIndexTests() {
                 }
                 geometry.pieces.push_back({0, static_cast<int>(geometry.loops.size())});
                 std::string error;
-                require(gui::compact::gpu::verifyRasterMaskIndex(geometry, scale, &error),
-                    QString::fromStdString(error));
+                const bool valid = gui::compact::gpu::verifyRasterMaskIndex(geometry, scale, &error);
+                require(valid, QStringLiteral("Indexed raster verification failed for %1 at translation %2, scale %3. %4")
+                    .arg(fixture).arg(translation).arg(scale).arg(QString::fromStdString(error)));
             }
         }
     }
@@ -3370,8 +3375,10 @@ void fastQualityTests() {
             QStringLiteral("Reusing an observation window changed topology"));
     }
     require(reusedWindows > 0, QStringLiteral("Local quality test did not exercise window reuse"));
-#ifdef FLS_HAS_CUDA
-    gpuRasterRankTests();
+#ifdef FLS_HAS_FILL_GPU
+    if (gui::fill::gpuBackend() != gui::fill::GpuBackend::Cpu) {
+        gpuRasterRankTests();
+    }
 #endif
     QTextStream(stdout) << "Lazy greedy equivalence, local quality support, spill cache and cancellation passed\n";
 }
@@ -3756,6 +3763,15 @@ int main(int argc, char **argv) {
                 << " placements, " << timer.elapsed() << " ms\n";
             return 0;
         }
+#ifdef FLS_HAS_FILL_GPU
+        if (arguments.size() == 2 && arguments[1] == QStringLiteral("--gpu-raster-tests")) {
+            const auto backend = gui::fill::gpuBackend();
+            require(backend != gui::fill::GpuBackend::Cpu, QStringLiteral("No fill GPU selected"));
+            gpuRasterRankTests();
+            output << gui::fill::gpuBackendName(backend) << " raster, bitmask, and containment checks passed\n";
+            return 0;
+        }
+#endif
         if (arguments.size() == 2 && arguments[1] == QStringLiteral("--quality-examples")) {
             qualityExamples();
             return 0;
@@ -3792,6 +3808,22 @@ int main(int argc, char **argv) {
                 points.back().endCap = 0.0;
                 const auto result = gui::thin::fillLiningPath(points, 8.0, thinCatalog);
                 require(result.fill.error.isEmpty() && !result.fill.placements.isEmpty(), result.fill.error);
+                const auto backend = gui::fill::gpuBackend();
+                if (backend == gui::fill::GpuBackend::Vulkan) {
+                    require(result.diagnostics.value("vulkanBatches").toInt() > 0,
+                        QStringLiteral("Lining fell back before any Vulkan batches completed"));
+                    auto cpuOptions = gui::thin::FillOptions{};
+                    cpuOptions.useGpu = false;
+                    const auto cpu = gui::thin::fillLiningPath(points, 8.0, thinCatalog, cpuOptions);
+                    require(cpu.fill.error.isEmpty() && cpu.fill.placements.size() == result.fill.placements.size(),
+                        QStringLiteral("Vulkan changed the Lining placement count"));
+                    for (qsizetype index = 0; index < cpu.fill.placements.size(); ++index) {
+                        require(cpu.fill.placements[index].shapeId == result.fill.placements[index].shapeId
+                            && cpu.fill.placements[index].transform == result.fill.placements[index].transform,
+                            QStringLiteral("Vulkan changed a Lining placement"));
+                    }
+                }
+                output << result.diagnostics.value("backend").toString() << " Lining checks passed\n";
                 const auto cancelled = gui::thin::fillLiningPath(points, 8.0, thinCatalog, {}, [] { return true; });
                 require(cancelled.fill.cancelled && cancelled.fill.placements.isEmpty(),
                     QStringLiteral("Cancelled Lining returned placements"));

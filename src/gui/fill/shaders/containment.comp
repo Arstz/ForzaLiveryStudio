@@ -1,0 +1,200 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "dispatch.glsl"
+
+const double kMinimumDeterminant = 1e-18LF;
+const double kLargeDistance = 1e300LF;
+struct Affine { double m11; double m12; double m21; double m22; double dx; double dy; };
+layout(std430, binding = 0) readonly buffer Envelope { dvec2 envelope[]; };
+layout(std430, binding = 1) readonly buffer Loops { ivec2 loops[]; };
+layout(std430, binding = 2) readonly buffer Probes { dvec2 probes[]; };
+layout(std430, binding = 3) readonly buffer ShapeEdges { ivec2 edges[]; };
+layout(std430, binding = 4) readonly buffer Transforms { Affine transforms[]; };
+layout(std430, binding = 5) readonly buffer Centers { dvec2 centers[]; };
+layout(std430, binding = 6) writeonly buffer Results { double results[]; };
+layout(push_constant, std430) uniform Parameters {
+    Dispatch grid;
+    double clearance;
+    double maximumRadius;
+    uint loopCount;
+    uint probeCount;
+    uint iterations;
+    uint mode;
+} parameters;
+
+shared uint rejected;
+
+dvec2 mapped(dvec2 point, Affine transform) {
+    precise dvec2 result = dvec2(transform.m11 * point.x + transform.m21 * point.y + transform.dx,
+                               transform.m12 * point.x + transform.m22 * point.y + transform.dy);
+    return result;
+}
+
+double distanceSquared(dvec2 point, dvec2 first, dvec2 second) {
+    dvec2 delta = second - first;
+    double length = dot(delta, delta);
+    double fraction = length > 0.0LF ? clamp(dot(point - first, delta) / length, 0.0LF, 1.0LF) : 0.0LF;
+    precise dvec2 offset = point - first - delta * fraction;
+    return dot(offset, offset);
+}
+
+int windingContribution(dvec2 point, dvec2 first, dvec2 second) {
+    if (point.y >= min(first.y, second.y) && point.y < max(first.y, second.y)) {
+        precise double crossing = first.x + (second.x - first.x) * (point.y - first.y) / (second.y - first.y);
+        if (crossing <= point.x)
+            return second.y > first.y ? 1 : -1;
+    }
+    return 0;
+}
+
+bool withinEnvelope(dvec2 point, bool strict) {
+    double squared = parameters.clearance * parameters.clearance;
+    if (squared >= kLargeDistance)
+        return !strict;
+
+    int winding = 0;
+    for (uint loop = 0; loop < parameters.loopCount; ++loop) {
+        ivec2 range = loops[loop];
+        if (range.y <= 0)
+            continue;
+        dvec2 first = envelope[range.x + range.y - 1];
+        for (int index = 0; index < range.y; ++index) {
+            dvec2 second = envelope[range.x + index];
+            winding += windingContribution(point, first, second);
+            first = second;
+        }
+    }
+
+    if ((winding != 0) != strict)
+        return !strict;
+
+    for (uint loop = 0; loop < parameters.loopCount; ++loop) {
+        ivec2 range = loops[loop];
+        if (range.y <= 0)
+            continue;
+        dvec2 first = envelope[range.x + range.y - 1];
+        for (int index = 0; index < range.y; ++index) {
+            dvec2 second = envelope[range.x + index];
+            if (distanceSquared(point, first, second) <= squared)
+                return !strict;
+            first = second;
+        }
+    }
+
+    return strict;
+}
+
+double side(dvec2 first, dvec2 second, dvec2 point) {
+    precise double result = (second.x - first.x) * (point.y - first.y)
+        - (second.y - first.y) * (point.x - first.x);
+    return result;
+}
+
+bool straddles(double first, double second) {
+    return (first >= 0.0LF && second <= 0.0LF) || (first <= 0.0LF && second >= 0.0LF);
+}
+
+bool segmentsNear(dvec2 first, dvec2 second, dvec2 otherFirst, dvec2 otherSecond) {
+    if (any(lessThan(max(first, second) + parameters.clearance, min(otherFirst, otherSecond)))
+        || any(lessThan(max(otherFirst, otherSecond) + parameters.clearance, min(first, second))))
+        return false;
+    if (straddles(side(first, second, otherFirst), side(first, second, otherSecond))
+        && straddles(side(otherFirst, otherSecond, first), side(otherFirst, otherSecond, second)))
+        return true;
+    double squared = parameters.clearance * parameters.clearance;
+    return distanceSquared(first, otherFirst, otherSecond) <= squared
+        || distanceSquared(second, otherFirst, otherSecond) <= squared
+        || distanceSquared(otherFirst, first, second) <= squared
+        || distanceSquared(otherSecond, first, second) <= squared;
+}
+
+bool edgeContained(ivec2 edge, Affine transform) {
+    dvec2 first = mapped(probes[edge.x], transform);
+    dvec2 second = mapped(probes[edge.y], transform);
+    if (!withinEnvelope(first, true))
+        return false;
+    for (uint loop = 0; loop < parameters.loopCount; ++loop) {
+        ivec2 range = loops[loop];
+        for (int index = 0; index < range.y; ++index) {
+            if (segmentsNear(first, second, envelope[range.x + index],
+                             envelope[range.x + (index + 1) % range.y]))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool coversEnvelopeLoop(uint loop, Affine transform, double determinant) {
+    dvec2 point = envelope[loops[loop].x] - dvec2(transform.dx, transform.dy);
+    precise dvec2 local = dvec2(transform.m22 * point.x - transform.m21 * point.y,
+                               transform.m11 * point.y - transform.m12 * point.x) / determinant;
+    int winding = 0;
+    for (uint index = 0; index < parameters.probeCount; ++index) {
+        ivec2 edge = edges[index];
+        dvec2 first = probes[edge.x];
+        dvec2 second = probes[edge.y];
+        if (distanceSquared(local, first, second) == 0.0LF)
+            return true;
+        winding += windingContribution(local, first, second);
+    }
+    return winding != 0;
+}
+
+void main() {
+    uint candidate = groupIndex(parameters.grid);
+    if (candidate >= parameters.grid.groups)
+        return;
+    uint lane = gl_LocalInvocationIndex;
+    Affine transform = transforms[candidate];
+    if (parameters.mode == 2) {
+        precise double determinant = transform.m11 * transform.m22 - transform.m12 * transform.m21;
+        if (abs(determinant) < kMinimumDeterminant || isnan(determinant) || isinf(determinant)) {
+            if (lane == 0)
+                results[candidate] = 0.0LF;
+            return;
+        }
+        if (lane == 0)
+            rejected = 0;
+        barrier();
+        for (uint index = lane; index < parameters.probeCount; index += gl_WorkGroupSize.x) {
+            if (!edgeContained(edges[index], transform))
+                atomicOr(rejected, 1);
+        }
+        for (uint index = lane; index < parameters.loopCount; index += gl_WorkGroupSize.x) {
+            if (coversEnvelopeLoop(index, transform, determinant))
+                atomicOr(rejected, 1);
+        }
+        barrier();
+        if (lane == 0)
+            results[candidate] = rejected != 0 ? 0.0LF : 1.0LF;
+    } else {
+        bool radiusSearch = parameters.mode == 1;
+        dvec2 center = radiusSearch ? centers[candidate] : dvec2(0);
+        double lower = 0.0LF;
+        double upper = parameters.maximumRadius;
+        bool possible = true;
+        for (uint iteration = 0; iteration < parameters.iterations; ++iteration) {
+            if (lane == 0)
+                rejected = 0;
+            barrier();
+            double radius = (lower + upper) * 0.5LF;
+            for (uint index = lane; index < parameters.probeCount; index += gl_WorkGroupSize.x) {
+                precise dvec2 point = mapped(probes[index], transform);
+                if (radiusSearch)
+                    point = center + radius * (point - center);
+                if (!withinEnvelope(point, false))
+                    atomicOr(rejected, 1);
+            }
+            barrier();
+            possible = rejected == 0;
+            barrier();
+            if (possible)
+                lower = radius;
+            else
+                upper = radius;
+        }
+        if (lane == 0)
+            results[candidate] = radiusSearch ? lower : (possible ? 1.0LF : 0.0LF);
+    }
+}

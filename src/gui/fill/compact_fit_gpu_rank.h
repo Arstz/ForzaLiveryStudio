@@ -132,7 +132,7 @@ public:
     virtual std::string error() const = 0;
 };
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 bool verifyRasterMaskIndex(const Geometry &geometry, double cellSize, std::string *error);
 
 bool rasterizeBitmasks(const MaskGeometry &geometry, const MaskGrid &grid,

@@ -125,7 +125,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<GpuFitter> createGpuFitter(const std::vector<Arc> &sources, const std::vector<Arc> &targets) {
+std::unique_ptr<GpuFitter> createCudaFitter(const std::vector<Arc> &sources, const std::vector<Arc> &targets) {
     return std::make_unique<CudaFitter>(sources, targets);
 }
 

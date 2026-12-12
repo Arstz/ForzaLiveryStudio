@@ -4,6 +4,7 @@
 #include "compact_fit_budget.h"
 #include "compact_fit_reduction.h"
 #include "compact_fit_gpu_geometry.h"
+#include "fill_gpu_backend.h"
 #include "compact_fit_coordinates.h"
 #include "compact_fit_whole_shapes.h"
 #include "profile_fit_batch.h"
@@ -151,7 +152,7 @@ struct Objective {
     std::optional<ReductionState> reductionBaseline;
     mutable CoverageOwnership ownership;
     mutable QVector<ReductionState> reductionStates;
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     mutable std::shared_ptr<gpu::RasterRanker> gpuRanker;
 #endif
     std::shared_ptr<const QVector<ReusableCandidate>> replacementCandidates;
@@ -258,7 +259,7 @@ Piece makePiece(const PenPrimitive &shape, const QTransform &transform) {
     return result;
 }
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 bool prepareGpuRanker(const Objective &objective) {
     if (!objective.gpuRankingEnabled || objective.gpuRankingDisabled) {
         return false;
@@ -646,7 +647,7 @@ double boundaryDistanceSquared(const Polygons &polygons, const QPointF &point) {
     return result;
 }
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 void repairInteriorCoverage(QVector<Piece> *pieces, const Objective &objective,
                             const QVector<catalog::Primitive> &primitives, int shapeBudget,
                             int evaluationLimit, const std::function<bool()> &cancelled);
@@ -873,7 +874,7 @@ Piece refine(Piece piece, const PenPrimitive &shape, const Context &context,
               const std::function<bool()> &cancelled, bool boundaryAware = false,
               int evaluationLimit = std::numeric_limits<int>::max(),
               const std::function<void(const Piece &, const ReductionState &)> &accepted = {}) {
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (boundaryAware || !context.others.isEmpty()) {
         const auto batched = refineGpu(piece, shape, context, cancelled,
             evaluationLimit, accepted, nullptr,
@@ -1096,7 +1097,7 @@ QVector<int> removalOrder(const QVector<Piece> &pieces, const Objective &objecti
     QVector<std::pair<double, int>> scores;
     QVector<int> result;
     synchronizeOwnership(pieces, objective);
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (objective.gpuRankingEnabled && !objective.gpuRankingDisabled
         && pieces.size() >= kMinimumGpuOwnershipPieces && !stopped(cancelled)) {
         std::vector<double> approximate;
@@ -1186,7 +1187,7 @@ void prune(QVector<Piece> *pieces, const Objective &objective,
     }
 }
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 bool pruneGpu(QVector<Piece> *pieces, const Objective &objective,
               const std::function<bool()> &cancelled) {
     const auto baseline = reductionStateFor(support(*pieces), objective);
@@ -1752,7 +1753,7 @@ QVector<Piece> replacementSeeds(const Polygons &target, const Context &context,
     int queued = 0;
     bool batched = false;
     bool cpuBatched = false;
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     batched = !context.others.isEmpty() && prepareGpuRanker(*context.objective)
         && context.objective->gpuRanker->prepareAdditionCoverage(gpuGeometry(context.others));
 #endif
@@ -1861,7 +1862,7 @@ QVector<Piece> replacementSeeds(const Polygons &target, const Context &context,
         }
     }
     flushCpu();
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (batched) {
         for (int index = 0; index < primitives.size() && !stopped(cancelled); ++index) {
             const auto &transforms = proposals[index];
@@ -4233,7 +4234,7 @@ Objective makeObjective(const catalog::Region &region, const FillOptions &option
     result.fittingInwardAllowance = std::max(options.inwardAllowance * 0.5,
         options.inwardAllowance - options.observationScale * 0.1);
     result.cornerAllowance = options.observationScale * 0.5;
-    result.gpuRankingEnabled = options.useGpu;
+    result.gpuRankingEnabled = options.useGpu && fill::gpuBackend() != fill::GpuBackend::Cpu;
 
     return result;
 }
@@ -4734,8 +4735,8 @@ static catalog::FillResult solveRefinement(const PenFillRequest &request,
             recordTime(QStringLiteral("initialBoundaryRepair"));
             finishStage(QStringLiteral("initialBoundaryRepair"));
         }
-#ifdef FLS_HAS_CUDA
-        if (options.useGpu && !pieces.isEmpty() && !stopped(cancelled)
+#ifdef FLS_HAS_FILL_GPU
+        if (objective.gpuRankingEnabled && !pieces.isEmpty() && !stopped(cancelled)
             && catalog::area(catalog::intersect(support(pieces), objective.target))
                 >= catalog::area(objective.target) * kMinimumGpuSeedCoverage) {
             const int gpuStart = objective.evaluations;
@@ -5017,10 +5018,11 @@ static catalog::FillResult solveRefinement(const PenFillRequest &request,
         result.diagnostics.insert(QStringLiteral("approximateReductions"), objective.approximateReductions);
         result.diagnostics.insert(QStringLiteral("exactReductions"), objective.exactReductions);
         result.diagnostics.insert(QStringLiteral("coverageOwnership"), objective.ownership.diagnostics());
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
         if (objective.gpuRanker) {
             const auto stats = objective.gpuRanker->stats();
             result.diagnostics.insert(QStringLiteral("gpuRasterRank"), QJsonObject{
+                {QStringLiteral("backend"), QString::fromLatin1(fill::gpuBackendName(fill::gpuBackend()))},
                 {QStringLiteral("adapter"), QString::fromStdString(stats.adapter)},
                 {QStringLiteral("error"), QString::fromStdString(stats.error)},
                 {QStringLiteral("columns"), stats.columns},
@@ -5062,7 +5064,7 @@ static catalog::FillResult solveRefinement(const PenFillRequest &request,
         result.diagnostics.insert(QStringLiteral("gpuPipelineCandidate"),
             objective.gpuPipelineCandidate);
         result.diagnostics.insert(QStringLiteral("optimizerBackend"),
-            gpuPipelineApplied ? QStringLiteral("CUDA raster + CPU exact")
+            gpuPipelineApplied ? QString::fromLatin1(fill::gpuBackendName(fill::gpuBackend())) + QStringLiteral(" raster + CPU exact")
             : QStringLiteral("CPU exact"));
         result.diagnostics.insert(QStringLiteral("gpuPipelineEvaluations"), gpuPipelineEvaluations);
         result.diagnostics.insert(QStringLiteral("ownershipMergeTrials"), objective.ownershipMergeTrials);

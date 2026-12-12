@@ -1,5 +1,6 @@
 #include "profile_fit_batch.h"
 #include "profile_fit_numeric.h"
+#include "fill_gpu_backend.h"
 
 #include <QElapsedTimer>
 #include <QScopeGuard>
@@ -95,7 +96,7 @@ int ProfileWorkers::count() const {
 ProfileFitter::ProfileFitter(std::vector<compute::Arc> sources, std::vector<compute::Arc> targets,
                              bool useGpu, std::unique_ptr<compute::GpuFitter> gpu)
     : sources_(std::move(sources)), targets_(std::move(targets)), gpu_(std::move(gpu)) {
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (useGpu && !gpu_ && !sources_.empty() && !targets_.empty()) {
         gpu_ = compute::createGpuFitter(sources_, targets_);
     }
@@ -134,7 +135,7 @@ bool ProfileFitter::evaluate(const std::vector<compute::Job> &jobs, std::vector<
                 gpuFailed_ = true;
                 fallbackError_ = QString::fromStdString(gpu_->stats().error);
                 if (fallbackError_.isEmpty()) {
-                    fallbackError_ = QStringLiteral("Invalid or incomplete CUDA profile batch");
+                    fallbackError_ = QStringLiteral("Invalid or incomplete GPU profile batch");
                 }
                 ++fallbacks_;
             }
@@ -163,9 +164,13 @@ bool ProfileFitter::evaluate(const std::vector<compute::Job> &jobs, std::vector<
 
 QJsonObject ProfileFitter::diagnostics() const {
     const auto stats = gpu_ ? gpu_->stats() : compute::GpuStats{};
+    const auto backend = gpuBatches_ > 0 ? fill::gpuBackend() : fill::GpuBackend::Cpu;
+    auto backendName = QString::fromLatin1(fill::gpuBackendName(backend));
+    if (gpuBatches_ > 0 && cpuBatches_ > 0) {
+        backendName += QStringLiteral(" + CPU fallback");
+    }
 
-    return {{QStringLiteral("backend"), gpuBatches_ > 0
-            ? (cpuBatches_ > 0 ? QStringLiteral("CUDA + CPU fallback") : QStringLiteral("CUDA")) : QStringLiteral("CPU")},
+    return {{QStringLiteral("backend"), backendName},
         {QStringLiteral("adapter"), QString::fromStdString(stats.adapter)},
         {QStringLiteral("error"), fallbackError_.isEmpty() ? QString::fromStdString(stats.error) : fallbackError_},
         {QStringLiteral("cpuWorkers"), workers_.count()},

@@ -3,6 +3,7 @@
 #include "compact_fit_catalog_internal.h"
 #include "fill_geometry.h"
 #include "lining_score.h"
+#include "fill_gpu_backend.h"
 
 #include <QVarLengthArray>
 #include <clipper2/clipper.h>
@@ -601,9 +602,12 @@ public:
         std::stable_sort(shapes_.begin(), shapes_.end(), [](const Shape &first, const Shape &second) {
             return first.primitive->shapeId < second.primitive->shapeId;
         });
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
         if (options_.useGpu && !edges_.empty() && !stopped()) {
             gpu_ = lining::createGpuScorer(edges_);
+            if (gpu_) {
+                backend_ = fill::gpuBackend();
+            }
         }
 #endif
     }
@@ -660,7 +664,10 @@ public:
             maximumJoinEdgeStep = std::max(maximumJoinEdgeStep, link.incomingEdgeStep);
         }
         result.diagnostics = {{QStringLiteral("liningWidth"), width},
-            {QStringLiteral("testedPoses"), trials_}, {QStringLiteral("cudaBatches"), cudaBatches_},
+            {QStringLiteral("testedPoses"), trials_},
+            {QStringLiteral("cudaBatches"), backend_ == fill::GpuBackend::Cuda ? gpuBatches_ : 0},
+            {QStringLiteral("vulkanBatches"), backend_ == fill::GpuBackend::Vulkan ? gpuBatches_ : 0},
+            {QStringLiteral("backend"), QString::fromLatin1(fill::gpuBackendName(backend_))},
             {QStringLiteral("candidateShapes"), shapes_.size()}, {QStringLiteral("shapeCounts"), shapeCounts},
             {QStringLiteral("maximumCurveDeviationInWidths"), quality.deviation},
             {QStringLiteral("maximumWidthErrorInWidths"), quality.widthError},
@@ -841,7 +848,7 @@ private:
         std::vector<Score> scores(jobs.size());
         trials_ += static_cast<int>(jobs.size());
         if (gpu_ && gpu_->evaluate(jobs, samples, &scores)) {
-            ++cudaBatches_;
+            ++gpuBatches_;
         } else {
             gpu_.reset();
             for (size_t index = 0; index < jobs.size(); ++index) {
@@ -1121,7 +1128,8 @@ private:
     double startCap_ = 0.0;
     double endCap_ = 0.0;
     int trials_ = 0;
-    int cudaBatches_ = 0;
+    int gpuBatches_ = 0;
+    fill::GpuBackend backend_ = fill::GpuBackend::Cpu;
 };
 
 } // namespace

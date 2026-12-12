@@ -10,7 +10,7 @@
 #include <mutex>
 #include <utility>
 
-namespace gui::compact::gpu {
+namespace gui::compact::gpu::cuda {
 namespace {
 
 constexpr int kTileExtent = 16;
@@ -2071,4 +2071,4 @@ bool verifyRasterMaskIndex(const Geometry &geometry, double cellSize, std::strin
     return valid;
 }
 
-} // namespace gui::compact::gpu
+} // namespace gui::compact::gpu::cuda

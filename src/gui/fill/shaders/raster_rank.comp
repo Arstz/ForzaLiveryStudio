@@ -1,0 +1,269 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "dispatch.glsl"
+
+const uint kMask = 0;
+const uint kBoundary = 1;
+const uint kPropagate = 2;
+const uint kOwners = 3;
+const uint kOwnershipScores = 4;
+const uint kCoverage = 5;
+const uint kDelta = 6;
+const uint kAdditions = 7;
+const uint kTransforms = 8;
+const uint kVerify = 9;
+const uint kTransformStride = 11;
+const uint kTransformTileEnd = 6;
+const uint kTransformBounds = 7;
+const int kTileExtent = 8;
+
+struct Tile { int piece; int left; int top; int width; int height; };
+layout(std430, binding = 0) readonly buffer Points { vec2 points[]; };
+layout(std430, binding = 1) readonly buffer Loops { ivec2 loops[]; };
+layout(std430, binding = 2) readonly buffer Pieces { ivec2 pieces[]; };
+layout(std430, binding = 3) readonly buffer Tiles { Tile tiles[]; };
+layout(std430, binding = 4) readonly buffer Data { uint data[]; };
+layout(std430, binding = 5) buffer Masks { uint masks[]; };
+layout(std430, binding = 6) readonly buffer Field { uint field[]; };
+layout(std430, binding = 7) buffer Coverage { uint coverage[]; };
+layout(std430, binding = 8) buffer Output { uint outputValues[]; };
+layout(push_constant, std430) uniform Parameters {
+    Dispatch grid;
+    float originX;
+    float originY;
+    float size;
+    int columns;
+    int rows;
+    uint mode;
+    int amount;
+} parameters;
+
+int winding(vec2 point, vec2 first, vec2 second) {
+    precise float cross = (second.x - first.x) * (point.y - first.y)
+        - (second.y - first.y) * (point.x - first.x);
+    if (first.y <= point.y && second.y > point.y && cross > 0.0)
+        return 1;
+    if (first.y > point.y && second.y <= point.y && cross < 0.0)
+        return -1;
+    return 0;
+}
+
+bool contains(vec2 point, ivec2 piece) {
+    int sum = 0;
+    for (int index = piece.x; index < piece.x + piece.y; ++index) {
+        ivec2 loop = loops[index];
+        for (int edge = 0; edge < loop.y; ++edge)
+            sum += winding(point, points[loop.x + edge], points[loop.x + (edge + 1) % loop.y]);
+    }
+    return sum != 0;
+}
+
+vec2 gridPoint(int x, int y) {
+    precise vec2 point = vec2(parameters.originX, parameters.originY)
+        + (vec2(x, y) + 0.5) * parameters.size;
+    return point;
+}
+
+bool containsCandidate(vec2 point, Tile tile) {
+    if (parameters.mode == kTransforms) {
+        uint offset = uint(tile.piece) * kTransformStride;
+        vec2 first = vec2(uintBitsToFloat(data[offset]), uintBitsToFloat(data[offset + 1]));
+        vec2 second = vec2(uintBitsToFloat(data[offset + 2]), uintBitsToFloat(data[offset + 3]));
+        vec2 relative = point - vec2(uintBitsToFloat(data[offset + 4]), uintBitsToFloat(data[offset + 5]));
+        precise float determinant = first.x * second.y - first.y * second.x;
+        if (abs(determinant) < 1e-20)
+            return false;
+        precise vec2 local = vec2(second.y * relative.x - second.x * relative.y,
+                                 -first.y * relative.x + first.x * relative.y) / determinant;
+        return contains(local, pieces[0]);
+    }
+    return contains(point, pieces[tile.piece]);
+}
+
+uint targetBoundary(int x, int y, int index) {
+    if ((masks[index] & 2) == 0)
+        return 0xff00;
+    uint exposed = 0;
+    if (x == 0 || (masks[index - 1] & 2) == 0)
+        exposed |= 1;
+    if (x + 1 == parameters.columns || (masks[index + 1] & 2) == 0)
+        exposed |= 2;
+    if (y == 0 || (masks[index - parameters.columns] & 2) == 0)
+        exposed |= 4;
+    if (y + 1 == parameters.rows || (masks[index + parameters.columns] & 2) == 0)
+        exposed |= 8;
+    return exposed == 0 ? 0xff00 : exposed;
+}
+
+uint propagate(uint best, uint neighbor) {
+    uint distance = (neighbor >> 8) + 1;
+    return distance < (best >> 8) ? (distance << 8) | (neighbor & 0xff) : best;
+}
+
+int penalty(uint exposed, uint boundary) {
+    return int(min(13u, boundary >> 8)) * bitCount(exposed) + 2 * bitCount(exposed & ~(boundary & 0xff));
+}
+
+void addition(vec2 point, int x, int y, int index, Tile tile) {
+    int columns = parameters.columns;
+    bool left = x > 0 && coverage[index - 1] != 0;
+    bool right = x + 1 < columns && coverage[index + 1] != 0;
+    bool above = y > 0 && coverage[index - columns] != 0;
+    bool below = y + 1 < parameters.rows && coverage[index + columns] != 0;
+    uint mask = masks[index];
+    int base = tile.piece * 6;
+
+    if ((mask & 1) != 0)
+        atomicAdd(outputValues[base], 1);
+    if ((mask & 4) != 0)
+        atomicAdd(outputValues[base + 1], 1);
+    if ((mask & 2) == 0)
+        atomicAdd(outputValues[base + 2], 1);
+    if ((mask & 8) == 0)
+        atomicAdd(outputValues[base + 3], 1);
+    if ((mask & 2) != 0 && ((left && right) || (above && below)))
+        atomicAdd(outputValues[base + 4], 1);
+
+    uint exposed = 0;
+    int removed = 0;
+    if (left)
+        removed += penalty(2, field[index - 1]);
+    else if (x == 0 || !containsCandidate(point - vec2(parameters.size, 0), tile))
+        exposed |= 1;
+    if (right)
+        removed += penalty(1, field[index + 1]);
+    else if (x + 1 == columns || !containsCandidate(point + vec2(parameters.size, 0), tile))
+        exposed |= 2;
+    if (above)
+        removed += penalty(8, field[index - columns]);
+    else if (y == 0 || !containsCandidate(point - vec2(0, parameters.size), tile))
+        exposed |= 4;
+    if (below)
+        removed += penalty(4, field[index + columns]);
+    else if (y + 1 == parameters.rows || !containsCandidate(point + vec2(0, parameters.size), tile))
+        exposed |= 8;
+    atomicAdd(outputValues[base + 5], uint(penalty(exposed, field[index]) - removed));
+}
+
+void processCell(int index, int x, int y) {
+    int columns = parameters.columns;
+    switch (parameters.mode) {
+    case kMask: {
+        vec2 point = gridPoint(x, y);
+        uint mask = 0;
+        for (uint set = 0; set < 5; ++set) {
+            uint row = set * uint(parameters.rows + 1) + uint(y);
+            int sum = 0;
+            for (uint entry = data[row]; entry < data[row + 1]; entry += 2)
+                sum += winding(point, points[data[entry]], points[data[entry + 1]]);
+            if (sum != 0)
+                mask |= 1u << set;
+        }
+        masks[index] = mask;
+        break;
+    }
+    case kBoundary:
+        outputValues[index] = targetBoundary(x, y, index);
+        break;
+    case kPropagate: {
+        uint best = field[index];
+        if (x > 0)
+            best = propagate(best, field[index - 1]);
+        if (x + 1 < columns)
+            best = propagate(best, field[index + 1]);
+        if (y > 0)
+            best = propagate(best, field[index - columns]);
+        if (y + 1 < parameters.rows)
+            best = propagate(best, field[index + columns]);
+        outputValues[index] = best;
+        break;
+    }
+    case kOwnershipScores: {
+        uint owner = field[index];
+        if (coverage[index] == 1 && owner != 0 && owner <= uint(parameters.amount)) {
+            uint mask = masks[index];
+            uint base = (owner - 1) * 4;
+            if ((mask & 1) != 0)
+                atomicAdd(outputValues[base], 1);
+            if ((mask & 2) == 0)
+                atomicAdd(outputValues[base + 1], 1);
+            if ((mask & 4) != 0)
+                atomicAdd(outputValues[base + 2], 1);
+            if ((mask & 8) == 0)
+                atomicAdd(outputValues[base + 3], 1);
+        }
+        break;
+    }
+    case kVerify:
+        if (contains(gridPoint(x, y), ivec2(0, parameters.amount)) != ((masks[index] & 1) != 0))
+            atomicAdd(outputValues[0], 1);
+        break;
+    }
+}
+
+Tile transformTile(uint group) {
+    uint first = 0;
+    uint end = uint(parameters.amount);
+    while (first < end) {
+        uint middle = first + (end - first) / 2;
+        if (group < data[middle * kTransformStride + kTransformTileEnd])
+            end = middle;
+        else
+            first = middle + 1;
+    }
+
+    uint bounds = first * kTransformStride + kTransformBounds;
+    uint previousEnd = first == 0 ? 0 : data[(first - 1) * kTransformStride + kTransformTileEnd];
+    uint offset = group - previousEnd;
+    int width = int(data[bounds + 2]);
+    int height = int(data[bounds + 3]);
+    uint columns = uint((width + kTileExtent - 1) / kTileExtent);
+    int x = int(offset % columns) * kTileExtent;
+    int y = int(offset / columns) * kTileExtent;
+
+    return Tile(int(first), int(data[bounds]) + x, int(data[bounds + 1]) + y,
+                min(kTileExtent, width - x), min(kTileExtent, height - y));
+}
+
+void main() {
+    uint group = groupIndex(parameters.grid);
+    if (group >= parameters.grid.groups)
+        return;
+    if (parameters.mode <= kPropagate || parameters.mode == kOwnershipScores || parameters.mode == kVerify) {
+        int index = int(invocationIndex(parameters.grid));
+        if (index < parameters.columns * parameters.rows)
+            processCell(index, index % parameters.columns, index / parameters.columns);
+        return;
+    }
+
+    Tile tile = parameters.mode == kTransforms ? transformTile(group) : tiles[group];
+    int localX = int(gl_LocalInvocationIndex) % kTileExtent;
+    int localY = int(gl_LocalInvocationIndex) / kTileExtent;
+    if (localX >= tile.width || localY >= tile.height)
+        return;
+    int x = tile.left + localX;
+    int y = tile.top + localY;
+    int index = y * parameters.columns + x;
+    vec2 point = gridPoint(x, y);
+    if ((parameters.mode == kAdditions || parameters.mode == kTransforms) && coverage[index] != 0)
+        return;
+    if (!containsCandidate(point, tile))
+        return;
+    switch (parameters.mode) {
+    case kOwners:
+        atomicAdd(coverage[index], 1);
+        atomicXor(outputValues[index], uint(tile.piece + 1));
+        break;
+    case kCoverage:
+        atomicExchange(coverage[index], 1);
+        break;
+    case kDelta:
+        atomicAdd(coverage[index], uint(parameters.amount));
+        break;
+    case kAdditions:
+    case kTransforms:
+        addition(point, x, y, index, tile);
+        break;
+    }
+}

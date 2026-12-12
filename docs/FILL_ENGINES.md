@@ -155,7 +155,7 @@ work-bounded seed search. The first placement seed sets an operation allowance o
 five times the elapsed time. Refinement can extend that estimate based on its own
 measured evaluation rate. Discovery, boundary repair, and coordinate repair
 estimate time from their completed work with the same margin. This applies to CPU
-and CUDA execution, including fallback. Work ceilings bound the search.
+and GPU execution, including fallback. Work ceilings bound the search.
 Deadlines are cooperative. An in-progress geometry operation and final output
 verification can finish after the allowance.
 
@@ -223,10 +223,22 @@ contour available. Compact Fit emits opaque shapes and rejects mask requests.
 
 ### Computation and geometry
 
-`fls_profile_compute` batches independent profile fitting on CUDA when available,
-with bounded parallel CPU fallback. GPU refinement reuses resident occupancy and
-boundary fields; exact CPU geometry validates accepted results and checkpoints.
-CPU and GPU results can differ numerically. Jobs are committed in planned order.
+`fls_profile_compute` batches independent profile fitting with bounded parallel
+CPU fallback. CUDA and Vulkan accelerate profile fitting, containment,
+candidate masks, and raster refinement. CUDA can score candidate coverage on the
+GPU. Vulkan can rank candidate coverage on the CPU using a priority queue to
+limit rescoring. GPU refinement reuses resident occupancy and boundary fields.
+Exact CPU geometry validates accepted results and checkpoints. CPU and GPU
+results can differ numerically. Jobs are committed in planned order.
+
+Automatic backend selection tries CUDA, Vulkan, then CPU. Vulkan prefers a
+discrete adapter among eligible devices and requires a Vulkan 1.1 compute
+device with double-precision shader support and sufficient storage-buffer
+bindings. Vulkan groups bounded dispatches into submissions, stages large
+readbacks through cached host memory, and falls back to CPU after device loss.
+The optional `FLS_FILL_BACKEND` variable selects `cpu`, `cuda`, or `vulkan`.
+`FLS_VULKAN_DEVICE` selects a Vulkan adapter by vendor or by a
+case-insensitive part of its name.
 
 `compact_fit_geometry.cpp` wraps Clipper2 operations. Prepared operands, local
 clipping projections, spatial indexes, and bounded caches reduce repeated union
@@ -262,8 +274,8 @@ profiles whose ends taper like round caps. The search varies each tapered
 end independently using the shape's cross-sections and the guide's available
 continuation. The resulting placements compete on body fit and join quality.
 Spans shorter than their local width incur an added cost. The emitted
-silhouette is also measured for coverage diagnostics. CUDA and CPU use the
-same section scoring for individual placements.
+silhouette is also measured for coverage diagnostics. CUDA, Vulkan, and CPU
+use the same section scoring for individual placements.
 
 ### Closed thin regions
 

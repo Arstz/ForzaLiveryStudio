@@ -1,0 +1,71 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "dispatch.glsl"
+
+struct Tile { int piece; int left; int top; int width; int height; };
+layout(std430, binding = 0) readonly buffer Points { dvec2 points[]; };
+layout(std430, binding = 1) readonly buffer Loops { ivec2 loops[]; };
+layout(std430, binding = 2) readonly buffer Pieces { ivec2 pieces[]; };
+layout(std430, binding = 3) readonly buffer Tiles { Tile tiles[]; };
+layout(std430, binding = 4) readonly buffer Witnesses { dvec2 witnesses[]; };
+layout(std430, binding = 5) readonly buffer WitnessJobs { ivec2 jobs[]; };
+layout(std430, binding = 6) buffer Masks { uint masks[]; };
+layout(std430, binding = 7) buffer BoundaryMasks { uint boundaries[]; };
+layout(push_constant, std430) uniform Parameters {
+    Dispatch grid;
+    double originX;
+    double originY;
+    double step;
+    uint width;
+    uint maskWords;
+    uint boundaryWords;
+    uint witnessCount;
+    uint mode;
+} parameters;
+
+bool contains(dvec2 point, ivec2 piece) {
+    int winding = 0;
+    for (int loop = piece.x; loop < piece.x + piece.y; ++loop) {
+        ivec2 range = loops[loop];
+        for (int index = 0; index < range.y; ++index) {
+            dvec2 first = points[range.x + index];
+            dvec2 second = points[range.x + (index + 1) % range.y];
+            if (point.y >= min(first.y, second.y) && point.y < max(first.y, second.y)) {
+                precise double crossing = first.x + (second.x - first.x)
+                    * (point.y - first.y) / (second.y - first.y);
+                if (crossing <= point.x)
+                    winding += second.y > first.y ? 1 : -1;
+            }
+        }
+    }
+    return winding != 0;
+}
+
+void main() {
+    uint group = groupIndex(parameters.grid);
+    if (group >= parameters.grid.groups)
+        return;
+    if (parameters.mode == 0) {
+        Tile tile = tiles[group];
+        int localX = int(gl_LocalInvocationIndex % 8);
+        int localY = int(gl_LocalInvocationIndex / 8);
+        if (localX < tile.width && localY < tile.height) {
+            uint x = uint(tile.left + localX);
+            uint y = uint(tile.top + localY);
+            precise dvec2 point = dvec2(parameters.originX + (double(x) + 0.5LF) * parameters.step,
+                                       parameters.originY + (double(y) + 0.5LF) * parameters.step);
+            uint cell = y * parameters.width + x;
+            if (contains(point, pieces[tile.piece]))
+                atomicOr(masks[uint(tile.piece) * parameters.maskWords + cell / 32], 1u << (cell % 32));
+        }
+    } else {
+        uint index = invocationIndex(parameters.grid);
+        if (index < parameters.witnessCount) {
+            ivec2 job = jobs[index];
+            uint witness = uint(job.y);
+            if (contains(witnesses[witness], pieces[job.x]))
+                atomicOr(boundaries[uint(job.x) * parameters.boundaryWords + witness / 32], 1u << (witness % 32));
+        }
+    }
+}

@@ -36,6 +36,28 @@ if(FLS_ENABLE_CUDA)
     endif()
 endif()
 
+option(FLS_ENABLE_VULKAN "Build the optional Vulkan fill accelerators" ON)
+set(FLS_VULKAN_AVAILABLE OFF)
+if(FLS_ENABLE_VULKAN)
+    find_package(Vulkan QUIET COMPONENTS glslc)
+    if(TARGET Vulkan::Headers AND TARGET Vulkan::glslc)
+        set(FLS_VULKAN_AVAILABLE ON)
+        set(FLS_FILL_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fill/shaders")
+        set(FLS_FILL_SHADER_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/fill_shaders")
+        foreach(shader lining_score profile_fit cover_score mask_raster containment raster_rank)
+            set(output "${FLS_FILL_SHADER_BUILD_DIR}/${shader}.inc")
+            add_custom_command(OUTPUT "${output}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLS_FILL_SHADER_BUILD_DIR}"
+                COMMAND Vulkan::glslc --target-env=vulkan1.1 -O -mfmt=num
+                    "${FLS_FILL_SHADER_DIR}/${shader}.comp" -o "${output}"
+                DEPENDS "${FLS_FILL_SHADER_DIR}/${shader}.comp" "${FLS_FILL_SHADER_DIR}/dispatch.glsl"
+                VERBATIM)
+            list(APPEND FLS_FILL_SHADER_OUTPUTS "${output}")
+        endforeach()
+        add_custom_target(fls_fill_shaders DEPENDS ${FLS_FILL_SHADER_OUTPUTS})
+    endif()
+endif()
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Svg)
 find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
@@ -58,7 +80,9 @@ add_library(clipper2 STATIC
 target_include_directories(clipper2 PUBLIC third_party/clipper2/include)
 set_target_properties(clipper2 PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 
-add_library(fls_profile_compute STATIC src/gui/fill/profile_fit_batch.cpp)
+add_library(fls_profile_compute STATIC
+    src/gui/fill/fill_gpu_backend.cpp
+    src/gui/fill/profile_fit_batch.cpp)
 target_include_directories(fls_profile_compute PUBLIC src/gui/fill)
 target_link_libraries(fls_profile_compute PUBLIC Qt6::Core)
 set_target_properties(fls_profile_compute PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
@@ -72,6 +96,20 @@ if(FLS_CUDA_AVAILABLE)
         $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8>)
     target_link_libraries(fls_profile_compute PRIVATE CUDA::cudart)
     set_target_properties(fls_profile_compute PROPERTIES ${FLS_CUDA_TARGET_PROPERTIES})
+endif()
+if(FLS_VULKAN_AVAILABLE)
+    add_dependencies(fls_profile_compute fls_fill_shaders)
+    target_sources(fls_profile_compute PRIVATE
+        src/gui/fill/fill_vulkan.cpp
+        src/gui/fill/fill_vulkan_numeric.cpp
+        src/gui/fill/compact_fit_vulkan_masks.cpp
+        src/gui/fill/compact_fit_vulkan_rank.cpp)
+    target_compile_definitions(fls_profile_compute PRIVATE FLS_HAS_VULKAN=1)
+    target_include_directories(fls_profile_compute PRIVATE "${FLS_FILL_SHADER_BUILD_DIR}")
+    target_link_libraries(fls_profile_compute PRIVATE Vulkan::Headers)
+endif()
+if(FLS_CUDA_AVAILABLE OR FLS_VULKAN_AVAILABLE)
+    target_compile_definitions(fls_profile_compute PUBLIC FLS_HAS_FILL_GPU=1)
 endif()
 
 add_library(fls_lzx STATIC third_party/libmspack/lzxd.c)
@@ -432,6 +470,13 @@ qt_add_library(fls_editor_ui STATIC
 qt_add_executable(${FORZA_LIVERY_STUDIO_TARGET} WIN32 src/main.cpp)
 target_link_libraries(${FORZA_LIVERY_STUDIO_TARGET} PRIVATE fls_editor_ui)
 
+if(FLS_CUDA_AVAILABLE OR FLS_VULKAN_AVAILABLE)
+    target_sources(fls_editor_ui PRIVATE src/gui/fill/compact_fit_gpu_dispatch.cpp)
+endif()
+if(FLS_VULKAN_AVAILABLE)
+    target_compile_definitions(fls_editor_ui PRIVATE FLS_HAS_VULKAN=1)
+endif()
+
 if(FLS_CUDA_AVAILABLE)
     target_sources(fls_editor_ui PRIVATE
         src/gui/fill/compact_fit_gpu_rank.cu
@@ -542,6 +587,12 @@ if(FLS_BUILD_TESTS)
     target_link_libraries(fls_compact_fit_tests PRIVATE
         fls_core fls_profile_compute clipper2 Qt6::Core Qt6::Gui
     )
+    if(FLS_CUDA_AVAILABLE OR FLS_VULKAN_AVAILABLE)
+        target_sources(fls_compact_fit_tests PRIVATE src/gui/fill/compact_fit_gpu_dispatch.cpp)
+    endif()
+    if(FLS_VULKAN_AVAILABLE)
+        target_compile_definitions(fls_compact_fit_tests PRIVATE FLS_HAS_VULKAN=1)
+    endif()
     if(FLS_CUDA_AVAILABLE)
         target_sources(fls_compact_fit_tests PRIVATE
             src/gui/fill/compact_fit_gpu_rank.cu)

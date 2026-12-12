@@ -100,6 +100,12 @@ int main(int argc, char **argv) {
         ProfileFitter automatic(sources, targets);
         require(automatic.evaluate(jobs, &actual), "Automatic fitting failed");
         same(expected, actual, 1e-7);
+        const auto requested = qgetenv("FLS_FILL_BACKEND").trimmed().toLower();
+        if (requested == "vulkan") {
+            const auto diagnostics = automatic.diagnostics();
+            require(diagnostics.value("backend") == QStringLiteral("Vulkan")
+                && diagnostics.value("gpuBatches").toInt() > 0, "Profile fitting fell back from Vulkan");
+        }
         require(automatic.evaluate(jobs, &repeated), "Automatic repeat failed");
         same(actual, repeated, 0);
         ProfileFitter failure(sources, targets, false, std::make_unique<FailingGpu>());

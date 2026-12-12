@@ -24,8 +24,8 @@ materials, and livery masks.
 Requirements are CMake 3.24 or newer, a C++20 compiler, Qt6
 Core/Gui/Widgets/OpenGL/OpenGLWidgets/Svg, and zlib. Xbox 360 encryption uses
 Windows CNG or OpenSSL Crypto on other platforms. Clipper2, Potrace, and the
-libmspack LZX decoder are vendored in `third_party/`. CUDA fill acceleration is
-optional; CPU implementations remain available.
+libmspack LZX decoder are vendored in `third_party/`. CUDA and Vulkan fill
+acceleration are optional. CPU implementations remain available.
 
 ### Windows
 
@@ -61,9 +61,11 @@ cmake --build build
 
 ### Configuration and assets
 
-`CMakeLists.txt` defines build options and targets. `FLS_ENABLE_CUDA` defaults to
-`ON` and detects an available CUDA toolchain. `FLS_PRIVACY_POLICY` defaults to
-`ON`; tests and helper tools default to `OFF`.
+`CMakeLists.txt` defines build options and targets. `FLS_ENABLE_CUDA` and
+`FLS_ENABLE_VULKAN` default to `ON` and detect their toolchains independently.
+Vulkan builds use SDK headers and `glslc` to embed SPIR-V. The application loads
+the Vulkan driver at runtime. `FLS_PRIVACY_POLICY` defaults to `ON`. Tests and
+helper tools default to `OFF`.
 
 The Windows configure script resets tests, helper tools, and experimental menus
 to the public configuration. For a custom build, run `tools/configure.ps1` first,

@@ -104,7 +104,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<GpuScorer> createGpuScorer(const std::vector<Edge> &edges) {
+std::unique_ptr<GpuScorer> createCudaScorer(const std::vector<Edge> &edges) {
     auto scorer = std::make_unique<CudaScorer>();
     if (!scorer->initialize(edges)) {
         return {};

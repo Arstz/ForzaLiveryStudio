@@ -1,0 +1,77 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 32) in;
+#include "dispatch.glsl"
+layout(push_constant, std430) uniform Parameters { Dispatch grid; uint count; } parameters;
+struct Edge { double ax; double ay; double bx; double by; };
+struct Sample { double x; double y; double acrossX; double acrossY; double width; double areaWeight; };
+struct Job {
+    double xx; double yx; double xy; double yy; double dx; double dy;
+    int firstEdge; int endEdge; int firstSample; int endSample;
+};
+struct Score { double deviation; double widthError; double ribbonError; int gaps; };
+layout(std430, binding = 0) readonly buffer Edges { Edge edges[]; };
+layout(std430, binding = 1) readonly buffer Jobs { Job jobs[]; };
+layout(std430, binding = 2) readonly buffer Samples { Sample samples[]; };
+layout(std430, binding = 3) writeonly buffer Scores { Score scores[]; };
+shared Score partial[32];
+
+Score mergeScores(Score first, Score second) {
+    return Score(max(first.deviation, second.deviation), max(first.widthError, second.widthError),
+                 first.ribbonError + second.ribbonError, first.gaps + second.gaps);
+}
+
+Score scoreSample(Job job, Sample sampleValue) {
+    precise dvec2 origin = dvec2(job.xx * sampleValue.x + job.xy * sampleValue.y + job.dx,
+                                job.yx * sampleValue.x + job.yy * sampleValue.y + job.dy);
+    precise dvec2 direction = dvec2(job.xx * sampleValue.acrossX + job.xy * sampleValue.acrossY,
+                                   job.yx * sampleValue.acrossX + job.yy * sampleValue.acrossY);
+    precise double lengthSquared = direction.x * direction.x + direction.y * direction.y;
+    const double largest = 1.7976931348623157e308LF;
+    double left = -largest;
+    double right = largest;
+    int winding = 0;
+    for (int index = job.firstEdge; index < job.endEdge; ++index) {
+        Edge edge = edges[index];
+        precise dvec2 start = dvec2(edge.ax, edge.ay) - origin;
+        precise dvec2 end = dvec2(edge.bx, edge.by) - origin;
+        precise double first = direction.x * start.y - direction.y * start.x;
+        precise double last = direction.x * end.y - direction.y * end.x;
+        if ((first > 0.0LF) == (last > 0.0LF))
+            continue;
+        precise double fraction = first / (first - last);
+        precise dvec2 intersection = start + (end - start) * fraction;
+        precise double offset = (intersection.x * direction.x + intersection.y * direction.y) / lengthSquared;
+        if (offset < 0.0LF) {
+            left = max(left, offset);
+        } else {
+            right = min(right, offset);
+            winding += first > 0.0LF ? 1 : -1;
+        }
+    }
+    if (winding == 0 || left == -largest || right == largest)
+        return Score(0.0LF, 0.0LF, sampleValue.width * sampleValue.areaWeight, 1);
+    double radius = sampleValue.width * 0.5LF;
+    double edgeError = abs(left + radius) + abs(right - radius);
+    return Score(abs((left + right) * 0.5LF), abs(right - left - sampleValue.width),
+                 edgeError * sampleValue.areaWeight, 0);
+}
+
+void main() {
+    uint pose = groupIndex(parameters.grid);
+    if (pose >= parameters.count)
+        return;
+    uint lane = gl_LocalInvocationID.x;
+    Job job = jobs[pose];
+    Score total = Score(0.0LF, 0.0LF, 0.0LF, 0);
+    for (int index = job.firstSample + int(lane); index < job.endSample; index += 32)
+        total = mergeScores(total, scoreSample(job, samples[index]));
+    partial[lane] = total;
+    for (uint stride = 16; stride > 0; stride /= 2) {
+        barrier();
+        if (lane < stride)
+            partial[lane] = mergeScores(partial[lane], partial[lane + stride]);
+    }
+    if (lane == 0)
+        scores[pose] = partial[0];
+}

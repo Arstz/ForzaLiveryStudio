@@ -1,0 +1,194 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "dispatch.glsl"
+
+const int kSamples = 17;
+const int kParameters = 6;
+const double kMinimumLength = 1e-8LF;
+const double kMinimumPivot = 1e-12LF;
+const double kEndpointWeight = 6.0LF;
+const double kEndpointTangentWeight = 0.1LF;
+const double kLargestDouble = 1.7976931348623157e308LF;
+
+struct Arc { dvec2 points[kSamples]; };
+struct Transform { double values[kParameters]; };
+struct Job { Transform initial; int source; int target; int iterations; double initialErrorLimit; };
+struct Fit { Transform transform; int fitted; int valid; double error; double tangentError; };
+struct Matrix { double values[kParameters][kParameters + 1]; };
+
+layout(std430, binding = 0) readonly buffer Sources { Arc sources[]; };
+layout(std430, binding = 1) readonly buffer Targets { Arc targets[]; };
+layout(std430, binding = 2) readonly buffer Jobs { Job jobs[]; };
+layout(std430, binding = 3) writeonly buffer Results { Fit results[]; };
+layout(push_constant, std430) uniform Parameters { Dispatch grid; uint count; } parameters;
+
+double magnitude(dvec2 point) {
+    double scale = max(abs(point.x), abs(point.y));
+    if (scale > 1e150LF || (scale != 0.0LF && scale < 1e-150LF)) {
+        dvec2 normalized = point / scale;
+        return scale * sqrt(dot(normalized, normalized));
+    }
+    return sqrt(dot(point, point));
+}
+
+dvec2 unit(dvec2 point) {
+    double length = magnitude(point);
+    return length > kMinimumLength ? point / length : dvec2(0);
+}
+
+dvec2 mapPoint(Transform transform, dvec2 point) {
+    precise dvec2 result = dvec2(
+        transform.values[0] * point.x + transform.values[2] * point.y + transform.values[4],
+        transform.values[1] * point.x + transform.values[3] * point.y + transform.values[5]);
+    return result;
+}
+
+dvec2 nearest(Arc arc, dvec2 point, out dvec2 tangent) {
+    dvec2 result = dvec2(0);
+    tangent = dvec2(0);
+    double best = kLargestDouble;
+    for (int index = 0; index + 1 < kSamples; ++index) {
+        dvec2 delta = arc.points[index + 1] - arc.points[index];
+        double squaredLength = dot(delta, delta);
+        double fraction = squaredLength > kMinimumLength
+            ? clamp(dot(point - arc.points[index], delta) / squaredLength, 0.0LF, 1.0LF) : 0.0LF;
+        precise dvec2 closest = arc.points[index] + delta * fraction;
+        dvec2 displacement = closest - point;
+        double squaredDistance = dot(displacement, displacement);
+        if (squaredDistance < best) {
+            best = squaredDistance;
+            result = closest;
+            tangent = delta;
+        }
+    }
+    return result;
+}
+
+double arcError(Arc source, Arc target, Transform transform) {
+    Arc mapped;
+    double error = 0.0LF;
+    for (int index = 0; index < kSamples; ++index)
+        mapped.points[index] = mapPoint(transform, source.points[index]);
+    for (int index = 0; index < kSamples; ++index) {
+        dvec2 tangent;
+        dvec2 first = target.points[index] - nearest(mapped, target.points[index], tangent);
+        dvec2 second = mapped.points[index] - nearest(target, mapped.points[index], tangent);
+        error = max(error, max(magnitude(first), magnitude(second)));
+    }
+    return error;
+}
+
+void addRow(inout Matrix matrix, double row[kParameters], double value, double weight) {
+    for (int first = 0; first < kParameters; ++first) {
+        for (int second = 0; second < kParameters; ++second) {
+            precise double entry = matrix.values[first][second] + weight * row[first] * row[second];
+            matrix.values[first][second] = entry;
+        }
+        precise double rightSide = matrix.values[first][kParameters] + weight * row[first] * value;
+        matrix.values[first][kParameters] = rightSide;
+    }
+}
+
+bool solve(inout Matrix matrix, out Transform transform) {
+    for (int column = 0; column < kParameters; ++column) {
+        int pivot = column;
+        for (int row = column + 1; row < kParameters; ++row) {
+            if (abs(matrix.values[row][column]) > abs(matrix.values[pivot][column]))
+                pivot = row;
+        }
+        if (abs(matrix.values[pivot][column]) < kMinimumPivot)
+            return false;
+        for (int field = 0; field <= kParameters; ++field) {
+            double entry = matrix.values[pivot][field];
+            matrix.values[pivot][field] = matrix.values[column][field];
+            matrix.values[column][field] = entry;
+        }
+        double divisor = matrix.values[column][column];
+        for (int field = column; field <= kParameters; ++field)
+            matrix.values[column][field] /= divisor;
+        for (int row = 0; row < kParameters; ++row) {
+            if (row == column)
+                continue;
+            double multiplier = matrix.values[row][column];
+            for (int field = column; field <= kParameters; ++field) {
+                precise double entry = matrix.values[row][field] - multiplier * matrix.values[column][field];
+                matrix.values[row][field] = entry;
+            }
+        }
+    }
+    for (int index = 0; index < kParameters; ++index)
+        transform.values[index] = matrix.values[index][kParameters];
+    return true;
+}
+
+bool finiteTransform(Transform transform) {
+    for (int index = 0; index < kParameters; ++index) {
+        if (isnan(transform.values[index]) || isinf(transform.values[index]))
+            return false;
+    }
+    return true;
+}
+
+Fit fit(Arc source, Arc target, Job job) {
+    Fit result = Fit(job.initial, 0, 0, 0.0LF, 0.0LF);
+    if (!finiteTransform(job.initial) || arcError(source, target, job.initial) > job.initialErrorLimit)
+        return result;
+
+    result.fitted = 1;
+    for (int iteration = 0; iteration < job.iterations; ++iteration) {
+        Matrix matrix;
+        for (int row = 0; row < kParameters; ++row)
+            for (int column = 0; column <= kParameters; ++column)
+                matrix.values[row][column] = 0.0LF;
+        for (int index = 0; index < kSamples; ++index) {
+            dvec2 point = source.points[index];
+            dvec2 tangent;
+            dvec2 closest = nearest(target, mapPoint(result.transform, point), tangent);
+            tangent = unit(tangent);
+            dvec2 normal = dvec2(tangent.y, -tangent.x);
+            double row[kParameters] = double[](normal.x * point.x, normal.y * point.x,
+                normal.x * point.y, normal.y * point.y, normal.x, normal.y);
+            addRow(matrix, row, dot(normal, closest), 1.0LF);
+        }
+        for (int endpoint = 0; endpoint < kSamples; endpoint += kSamples - 1) {
+            dvec2 point = source.points[endpoint];
+            dvec2 targetPoint = target.points[endpoint];
+            int neighbor = endpoint == 0 ? 1 : kSamples - 2;
+            dvec2 direction = unit(source.points[neighbor] - point);
+            dvec2 tangent = unit(target.points[neighbor] - targetPoint);
+            dvec2 normal = dvec2(tangent.y, -tangent.x);
+            double horizontal[kParameters] = double[](point.x, 0, point.y, 0, 1, 0);
+            double vertical[kParameters] = double[](0, point.x, 0, point.y, 0, 1);
+            double tangentRow[kParameters] = double[](normal.x * direction.x, normal.y * direction.x,
+                normal.x * direction.y, normal.y * direction.y, 0, 0);
+            addRow(matrix, horizontal, targetPoint.x, kEndpointWeight);
+            addRow(matrix, vertical, targetPoint.y, kEndpointWeight);
+            addRow(matrix, tangentRow, 0.0LF, kEndpointTangentWeight);
+        }
+        Transform next;
+        if (!solve(matrix, next) || !finiteTransform(next))
+            break;
+        result.transform = next;
+    }
+    result.error = arcError(source, target, result.transform);
+    for (int endpoint = 0; endpoint < kSamples; endpoint += kSamples - 1) {
+        int neighbor = endpoint == 0 ? 1 : kSamples - 2;
+        dvec2 direction = unit(mapPoint(result.transform, source.points[neighbor])
+            - mapPoint(result.transform, source.points[endpoint]));
+        dvec2 tangent = unit(target.points[neighbor] - target.points[endpoint]);
+        precise double cross = direction.x * tangent.y - direction.y * tangent.x;
+        result.tangentError = max(result.tangentError, abs(cross));
+    }
+    result.valid = finiteTransform(result.transform) && !isinf(result.error) && !isnan(result.error)
+        && !isinf(result.tangentError) && !isnan(result.tangentError) ? 1 : 0;
+    return result;
+}
+
+void main() {
+    uint index = invocationIndex(parameters.grid);
+    if (index < parameters.count) {
+        Job job = jobs[index];
+        results[index] = fit(sources[job.source], targets[job.target], job);
+    }
+}

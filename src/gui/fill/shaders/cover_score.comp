@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "dispatch.glsl"
+
+struct Word { int index; uint low; uint high; };
+layout(std430, binding = 0) readonly buffer Words { Word words[]; };
+layout(std430, binding = 1) readonly buffer Offsets { int offsets[]; };
+layout(std430, binding = 2) buffer Missing { uvec2 missing[]; };
+layout(std430, binding = 3) writeonly buffer Counts { uvec2 counts[]; };
+layout(push_constant, std430) uniform Parameters {
+    Dispatch grid;
+    uint candidates;
+    uint cellWords;
+    int removeCandidate;
+} parameters;
+
+void main() {
+    uint index = invocationIndex(parameters.grid);
+    if (parameters.removeCandidate >= 0) {
+        int entry = offsets[parameters.removeCandidate] + int(index);
+        if (entry < offsets[parameters.removeCandidate + 1]) {
+            Word word = words[entry];
+            atomicAnd(missing[word.index].x, ~word.low);
+            atomicAnd(missing[word.index].y, ~word.high);
+        }
+    } else if (index < parameters.candidates) {
+        uvec2 count = uvec2(0);
+        for (int entry = offsets[index]; entry < offsets[index + 1]; ++entry) {
+            Word word = words[entry];
+            ivec2 bits = bitCount(uvec2(word.low, word.high) & missing[word.index]);
+            count[uint(word.index) < parameters.cellWords ? 0 : 1] += uint(bits.x + bits.y);
+        }
+        counts[index] = count;
+    }
+}

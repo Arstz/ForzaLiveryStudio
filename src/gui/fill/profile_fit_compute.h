@@ -60,7 +60,7 @@ public:
     virtual GpuStats stats() const = 0;
 };
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 std::unique_ptr<GpuFitter> createGpuFitter(const std::vector<Arc> &sources, const std::vector<Arc> &targets);
 #endif
 

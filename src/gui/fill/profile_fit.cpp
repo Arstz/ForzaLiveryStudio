@@ -2,6 +2,7 @@
 #include "profile_fit_batch.h"
 #include "profile_fit_numeric.h"
 #include "profile_fit_selection.h"
+#include "fill_gpu_backend.h"
 #include "compact_fit_quality.h"
 #include "compact_fit_gpu_geometry.h"
 #include "compact_fit_coordinates.h"
@@ -20,6 +21,7 @@
 #include <numeric>
 #include <numbers>
 #include <optional>
+#include <queue>
 
 namespace gui::profile {
 namespace {
@@ -40,6 +42,7 @@ constexpr int kMaximumThinCurveCandidates = 12000;
 constexpr int kMaximumThinQualityCurveCandidates = 24000;
 constexpr int kThinQualityCandidatesPerSpan = 12;
 constexpr int kGpuSelectionShortlist = 12000;
+constexpr int kMinimumGpuSelectionCandidates = 1024;
 constexpr int kMaximumTrials = 160000;
 constexpr int kMaximumProfileWork = 640000;
 constexpr int kGridExtent = 640;
@@ -158,7 +161,7 @@ struct Grid {
     double step = 1.0;
 };
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 compact::gpu::MaskGeometry maskGeometry(const Polygons &polygons) {
     compact::gpu::MaskGeometry result;
     for (const QPolygonF &polygon : polygons) {
@@ -1323,7 +1326,7 @@ void addBodyAt(const QPointF &center, const catalog::Region &region, const Polyg
     }
 }
 
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
 bool addBodyCandidatesGpu(const QVector<QPointF> &centers, const catalog::Region &region,
                           const Polygons &outer, const QVector<catalog::Primitive> &primitives,
                           const compact::BoundaryModel &boundary, double scale,
@@ -1599,7 +1602,7 @@ void addThinBodyAt(const QPointF &center, const catalog::Region &region, const P
         }
     }
     std::vector<std::uint8_t> provenSpillFree(proposals.size(), 0);
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (useGpu && proposals.size() >= 16) {
         QElapsedTimer timer;
         timer.start();
@@ -1719,7 +1722,7 @@ void addBodyCandidates(const catalog::Region &region, const Polygons &outer,
         }
     }
     bool gpuGenerated = false;
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (useGpu && !thin && !stopped(cancelled)) {
         gpuGenerated = addBodyCandidatesGpu(retained, region, outer, primitives,
             boundary, scale, cancelled, pool, &validation, diagnostics);
@@ -1764,8 +1767,8 @@ void addBodyCandidates(const catalog::Region &region, const Polygons &outer,
 bool indexCandidatesGpu(QVector<Candidate> *pool, const Grid &grid,
                         const QVector<QPointF> &witnesses,
                         const compact::FillOptions &options, QJsonObject *diagnostics) {
-#ifdef FLS_HAS_CUDA
-    if (!options.useGpu || pool->isEmpty())
+#ifdef FLS_HAS_FILL_GPU
+    if (!options.useGpu || fill::gpuBackend() == fill::GpuBackend::Cpu || pool->isEmpty())
         return false;
     QElapsedTimer timer;
     timer.start();
@@ -1823,7 +1826,7 @@ bool indexCandidatesGpu(QVector<Candidate> *pool, const Grid &grid,
             + static_cast<size_t>(candidate) * boundaryWordsPerCandidate,
             boundaryWordsPerCandidate, (*pool)[candidate].boundary.begin());
     }
-    diagnostics->insert(QStringLiteral("indexBackend"), QStringLiteral("CUDA raster"));
+    diagnostics->insert(QStringLiteral("indexBackend"), QString::fromLatin1(fill::gpuBackendName(fill::gpuBackend())) + QStringLiteral(" raster"));
     diagnostics->insert(QStringLiteral("indexGpuMilliseconds"), timer.elapsed());
     return true;
 #else
@@ -1876,8 +1879,8 @@ void addUncoveredBodyCandidates(const catalog::Region &region, const Polygons &o
         return first.clearance > second.clearance;
     });
     const BodyContainmentGrid containment(region, scale);
-#ifdef FLS_HAS_CUDA
-    const bool spillInsideOuter = useGpu
+#ifdef FLS_HAS_FILL_GPU
+    const bool spillInsideOuter = useGpu && fill::gpuBackend() != fill::GpuBackend::Cpu
         && catalog::subtract(region.spillFree, outer).isEmpty();
 #else
     const bool spillInsideOuter = false;
@@ -2071,7 +2074,7 @@ void addStraightCandidates(const catalog::Region &region, const Polygons &outer,
     QElapsedTimer screenTimer;
     screenTimer.start();
     std::vector<std::uint8_t> possible(transforms.size(), 1);
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (useGpu && transforms.size() >= 128) {
         std::vector<compact::gpu::MaskPoint> probes;
         std::vector<compact::gpu::MaskAffine> affine;
@@ -2100,7 +2103,7 @@ void addStraightCandidates(const catalog::Region &region, const Polygons &outer,
     diagnostics->insert(QStringLiteral("straightGpuScreenTrials"), transforms.size());
     std::vector<std::uint8_t> provenOuter(transforms.size(), 0);
     std::vector<std::uint8_t> provenSpillFree(transforms.size(), 0);
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
     if (useGpu && transforms.size() >= 128) {
         QElapsedTimer proofTimer;
         proofTimer.start();
@@ -2529,14 +2532,88 @@ void shortlistCandidatesGpu(QVector<Candidate> *pool,
     diagnostics->insert(QStringLiteral("gpuSelectionRetained"), pool->size());
 }
 
-std::optional<QVector<int>> selectBitmasksGpu(
+#ifdef FLS_HAS_FILL_GPU
+QVector<int> selectBitmasksOnHost(const QVector<Candidate> &pool, const Grid &grid,
+                                 const Bits &initialBoundary, const compact::FillOptions &options,
+                                 double boundaryWeight, const std::function<bool()> &cancelled,
+                                 Bits *missing, Bits *boundary, QJsonObject *diagnostics) {
+    struct CandidateScore {
+        double score;
+        int index;
+        int round;
+    };
+
+    QElapsedTimer timer;
+    Bits uncoveredCells = grid.target;
+    Bits uncoveredBoundary = initialBoundary;
+    QVector<int> selected;
+    std::vector<CandidateScore> scores;
+    int evaluations = 0;
+    const auto score = [&](int index) {
+        ++evaluations;
+        const auto &candidate = pool[index];
+        const double value = (marginal(candidate.cells, uncoveredCells) * grid.step * grid.step
+                + marginal(candidate.boundary, uncoveredBoundary) * boundaryWeight)
+            / (1.0 + candidate.error * 0.5 / options.observationScale);
+
+        return value > 0.0 ? value : 0.0;
+    };
+    const auto lowerPriority = [](const CandidateScore &first, const CandidateScore &second) {
+        if (first.score == second.score) {
+            return first.index > second.index;
+        }
+
+        return first.score < second.score;
+    };
+
+    timer.start();
+    scores.reserve(pool.size());
+    for (int index = 0; index < pool.size(); ++index) {
+        scores.push_back({score(index), index, 0});
+    }
+    std::priority_queue<CandidateScore, std::vector<CandidateScore>, decltype(lowerPriority)>
+        pending(lowerPriority, std::move(scores));
+    while (!pending.empty() && selected.size() < options.shapeBudget && !stopped(cancelled)) {
+        auto best = pending.top();
+        pending.pop();
+        if (best.score == 0.0) {
+            break;
+        }
+        // Removing covered cells can only lower a candidate's score.
+        if (best.round != selected.size()) {
+            best.score = score(best.index);
+            best.round = static_cast<int>(selected.size());
+            pending.push(best);
+            continue;
+        }
+        removeCovered(&uncoveredCells, pool[best.index].cells);
+        removeCovered(&uncoveredBoundary, pool[best.index].boundary);
+        removeCovered(missing, pool[best.index].cells);
+        removeCovered(boundary, pool[best.index].boundary);
+        selected.push_back(best.index);
+    }
+    diagnostics->insert(QStringLiteral("selectionBackend"), QStringLiteral("CPU bitmask"));
+    diagnostics->insert(QStringLiteral("selectionCpuMilliseconds"), timer.nsecsElapsed() / 1e6);
+    diagnostics->insert(QStringLiteral("selectionScoreEvaluations"), evaluations);
+
+    return selected;
+}
+#endif
+
+std::optional<QVector<int>> selectBitmasks(
         const QVector<Candidate> &pool, const Grid &grid, const Bits &initialBoundary,
         const compact::FillOptions &options, double boundaryWeight,
         const std::function<bool()> &cancelled, Bits *missing,
         Bits *boundary, QJsonObject *diagnostics) {
-#ifdef FLS_HAS_CUDA
-    if (!options.useGpu || pool.size() < 1024)
+#ifdef FLS_HAS_FILL_GPU
+    if (!options.useGpu || fill::gpuBackend() == fill::GpuBackend::Cpu
+        || pool.size() < kMinimumGpuSelectionCandidates) {
         return std::nullopt;
+    }
+    if (fill::gpuBackend() == fill::GpuBackend::Vulkan && std::isfinite(boundaryWeight) && boundaryWeight >= 0.0) {
+        return selectBitmasksOnHost(pool, grid, initialBoundary, options, boundaryWeight,
+                                    cancelled, missing, boundary, diagnostics);
+    }
     QElapsedTimer timer;
     timer.start();
     std::vector<compact::gpu::MaskWord> words;
@@ -2593,7 +2670,7 @@ std::optional<QVector<int>> selectBitmasksGpu(
                 removeCovered(missing, pool[index].cells);
                 removeCovered(boundary, pool[index].boundary);
             }
-            diagnostics->insert(QStringLiteral("selectionBackend"), QStringLiteral("CUDA bitmask"));
+            diagnostics->insert(QStringLiteral("selectionBackend"), QString::fromLatin1(fill::gpuBackendName(fill::gpuBackend())) + QStringLiteral(" bitmask"));
             diagnostics->insert(QStringLiteral("selectionGpuMilliseconds"), timer.elapsed());
             diagnostics->insert(QStringLiteral("selectionScoreEvaluations"),
                 static_cast<double>(pool.size()) * (selected.size() + 1));
@@ -2679,7 +2756,7 @@ QVector<int> selectIndexedCandidates(QVector<Candidate> *pool, const catalog::Re
         diagnostics->insert(QStringLiteral("nativeArcSelectionCount"), nativeSelected.size());
     }
     auto selected = options.thinRegion ? std::optional<QVector<int>>{}
-        : selectBitmasksGpu(*pool, grid, boundary, options, boundaryWeight,
+        : selectBitmasks(*pool, grid, boundary, options, boundaryWeight,
             cancelled, &missing, &boundary, diagnostics);
     if (!selected) {
         selected = greedyCover(pool->size(), options.shapeBudget - nativeSelected.size(),
@@ -2921,10 +2998,12 @@ void addCompletedRegionCandidate(const catalog::Region &region, const Polygons &
 }
 
 catalog::FillResult buildSeed(const PenFillRequest &request, const QVector<catalog::Primitive> &primitives,
-                               const compact::FillOptions &options, const std::function<bool()> &cancelled,
+                               const compact::FillOptions &requestedOptions, const std::function<bool()> &cancelled,
                                QVector<compact::ReusableCandidate> *reusable,
                                const catalog::Region *prepared = nullptr,
                                const std::function<void(const QString &)> &phaseProgress = {}, bool retainStoppedSeed = false) {
+    auto options = requestedOptions;
+    options.useGpu = options.useGpu && fill::gpuBackend() != fill::GpuBackend::Cpu;
     catalog::FillResult result;
     QJsonObject timings;
     QElapsedTimer stageTimer;
@@ -2973,7 +3052,7 @@ catalog::FillResult buildSeed(const PenFillRequest &request, const QVector<catal
         const auto witnesses = options.thinRegion ? QVector<QPointF>{}
             : boundaryWitnesses(coverageRegion, options.observationScale);
         QVector<Candidate> pool;
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
         std::unique_ptr<compact::gpu::RasterRanker> gpuRanker;
         if (options.useGpu) {
             gpuRanker = compact::gpu::createRasterRanker(
@@ -3007,7 +3086,7 @@ catalog::FillResult buildSeed(const PenFillRequest &request, const QVector<catal
         result.diagnostics.insert(QStringLiteral("nativeArcComplete"), nativeComplete);
         if (!nativeComplete) {
             addCurveCandidates(region, outer, primitives, boundary, options, cancelled,
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
                 searchScale(region, options.observationScale)
                         > options.observationScale * 1.25
                     ? gpuRanker.get() : nullptr,
@@ -3061,7 +3140,7 @@ catalog::FillResult buildSeed(const PenFillRequest &request, const QVector<catal
         selectionTimer.start();
         auto selected = selectCandidates(&pool, coverageRegion, grid, witnesses,
             options, 4.0, cancelled,
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
             gpuRanker.get(),
 #else
             nullptr,
@@ -3098,7 +3177,7 @@ catalog::FillResult buildSeed(const PenFillRequest &request, const QVector<catal
                 selectionTimer.restart();
                 selected = selectCandidates(&pool, coverageRegion, grid, witnesses,
                     options, 1.0, cancelled,
-#ifdef FLS_HAS_CUDA
+#ifdef FLS_HAS_FILL_GPU
                     gpuRanker.get(),
 #else
                     nullptr,
