@@ -73,10 +73,14 @@ MainWindow::MainWindow(QWidget *parent)
     layoutSaveTimer_->setSingleShot(true);
     layoutSaveTimer_->setInterval(kLayoutSaveDelayMs);
     connect(layoutSaveTimer_, &QTimer::timeout, this, &MainWindow::saveLayout);
+    const auto dockLayoutChanged = [this]() {
+        sideDockWidthsBeforeResize_.clear();
+        scheduleLayoutSave();
+    };
     for (QDockWidget *dock : dockWidgets_) {
         dock->installEventFilter(this);
-        connect(dock, &QDockWidget::dockLocationChanged, this, &MainWindow::scheduleLayoutSave);
-        connect(dock, &QDockWidget::topLevelChanged, this, &MainWindow::scheduleLayoutSave);
+        connect(dock, &QDockWidget::dockLocationChanged, this, dockLayoutChanged);
+        connect(dock, &QDockWidget::topLevelChanged, this, dockLayoutChanged);
         connect(dock, &QDockWidget::topLevelChanged, this, &MainWindow::scheduleLayoutRepaint);
         connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::scheduleLayoutRepaint);
     }

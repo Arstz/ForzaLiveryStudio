@@ -170,11 +170,11 @@ Shape-record recognition validates Y scale and skew together through the
 represented affine basis and its relative shear. Placement values and basis
 components must remain finite and within the decoder's geometric bounds.
 
-Standalone streams identify their record generation in the root transform
-marker. Generations 1 and 2 use `01` for shape records. Generation 1 uses `01`
-as its transform terminator, generation 2 uses `02`, and generation 3 uses the
-markers shown above. The shared tree walk
-selects the record dialect from the root header and decodes the original bytes.
+The root transform marker identifies the standalone transform generation.
+Generation 1 uses `01` as its transform terminator, generation 2 uses `02`, and
+generation 3 uses `03`. The framing reader starts with the generation's default
+shape marker and requires a complete child tree before selecting an alternate
+shape marker. The shared tree walk decodes the original bytes.
 The direct-child bitmap selects whether each following child is a shape or a
 group, so marker-like bytes outside that child type are not interpreted as
 records. It also resolves ambiguous bytes immediately after a group header:

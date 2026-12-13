@@ -1319,6 +1319,9 @@ void MainWindow::toggleDockAreaCollapsed(Qt::DockWidgetArea area, QDockWidget *a
         if (control.area != area) {
             continue;
         }
+        if (!horizontalDock) {
+            sideDockWidthsBeforeResize_.clear();
+        }
         if (control.collapsed) {
             if (control.anchorDock != nullptr) {
                 control.anchorDock->setMaximumSize(control.anchorMaximumSize);
@@ -1416,6 +1419,15 @@ bool MainWindow::event(QEvent *event) {
     if (event->type() == QEvent::WindowDeactivate && canvas_ != nullptr) {
         canvas_->cancelActiveInput();
     }
+    if (event->type() == QEvent::WindowStateChange) {
+        const auto oldState = static_cast<QWindowStateChangeEvent *>(event)->oldState();
+
+        if (isMinimized() && !oldState.testFlag(Qt::WindowMinimized)) {
+            preserveSideDockWidths();
+        } else if (isMaximized()) {
+            sideDockWidthRestorePending_ = !sideDockWidthsBeforeResize_.isEmpty();
+        }
+    }
     const bool result = QMainWindow::event(event);
     switch (event->type()) {
     case QEvent::WinIdChange:
@@ -1436,6 +1448,12 @@ bool MainWindow::event(QEvent *event) {
         break;
     case QEvent::HoverMove:
         normalizeDockResizeCursor();
+        break;
+    case QEvent::MouseMove:
+        if (result && event->isAccepted() && cursor().shape() == Qt::SplitHCursor
+            && static_cast<QMouseEvent *>(event)->buttons().testFlag(Qt::LeftButton)) {
+            sideDockWidthsBeforeResize_.clear();
+        }
         break;
     case QEvent::Leave:
     case QEvent::WindowDeactivate:
@@ -1467,8 +1485,14 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
                 surface->setProperty(kSurfaceExposedProperty, false);
             }
             break;
-        case QEvent::Show:
         case QEvent::Resize:
+            // The surface receives the new size before Qt reflows the widget layout.
+            if (surface == windowHandle() && layoutRepainted_) {
+                preserveSideDockWidths();
+            }
+            scheduleLayoutRepaint();
+            break;
+        case QEvent::Show:
         case QEvent::WindowStateChange:
             scheduleLayoutRepaint();
             break;
@@ -1503,14 +1527,62 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     return QMainWindow::eventFilter(watched, event);
 }
 
+bool MainWindow::isVisibleSideDock(QDockWidget &dock) const {
+    const Qt::DockWidgetArea area = dockWidgetArea(&dock);
+
+    return (area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea)
+        && !dock.isFloating() && dock.isVisible() && rect().intersects(dock.geometry());
+}
+
+void MainWindow::preserveSideDockWidths() {
+    if (!layoutInitialized_ || !isVisible()) {
+        return;
+    }
+    if (sideDockWidthsBeforeResize_.isEmpty()) {
+        for (QDockWidget *dock : dockWidgets_) {
+            if (isVisibleSideDock(*dock)) {
+                sideDockWidthsBeforeResize_.push_back({dock, dock->width()});
+            }
+        }
+    }
+    sideDockWidthRestorePending_ = !sideDockWidthsBeforeResize_.isEmpty();
+}
+
+void MainWindow::restoreSideDockWidths() {
+    QList<QDockWidget *> docks;
+    QList<int> widths;
+
+    sideDockWidthRestorePending_ = false;
+    for (const SideDockWidth &entry : std::as_const(sideDockWidthsBeforeResize_)) {
+        if (isVisibleSideDock(*entry.dock)) {
+            docks.push_back(entry.dock);
+            widths.push_back(entry.width);
+        }
+    }
+    const auto widthsMatch = [&]() {
+        return std::equal(docks.cbegin(), docks.cend(), widths.cbegin(),
+                          [](const QDockWidget *dock, int width) { return dock->width() == width; });
+    };
+    if (!widthsMatch()) {
+        resizeDocks(docks, widths, Qt::Horizontal);
+        layout()->activate();
+    }
+    if (widthsMatch()) {
+        sideDockWidthsBeforeResize_.clear();
+    }
+}
+
 void MainWindow::scheduleLayoutRepaint() {
-#ifdef Q_OS_WIN
+#ifndef Q_OS_WIN
+    if (!sideDockWidthRestorePending_) {
+        return;
+    }
+#endif
     if (!layoutInitialized_ || layoutRepaintPending_ || !isVisible() || isMinimized()) {
         return;
     }
     layoutRepaintPending_ = true;
     QCoreApplication::postEvent(this, new QEvent(kLayoutRepaintEvent), Qt::LowEventPriority);
-#endif
 }
 
 void MainWindow::repaintLayout() {
@@ -1523,6 +1595,10 @@ void MainWindow::repaintLayout() {
     if (layout() != nullptr) {
         layout()->activate();
     }
+    if (sideDockWidthRestorePending_) {
+        restoreSideDockWidths();
+    }
+    layoutRepainted_ = true;
     for (QDockWidget *dock : dockWidgets_) {
         if (dock->isFloating() && dock->isVisible() && dock->layout() != nullptr) {
             dock->layout()->activate();

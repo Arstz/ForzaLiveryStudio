@@ -238,6 +238,60 @@ void verifyMaximizedDockRestore() {
             "The startup resize shrank the restored bottom dock");
 }
 
+void verifySideDockWidthsAcrossWindowResizes() {
+    constexpr QSize kExtraWindowSize(800, 200);
+    constexpr int kExtraDockWidth = 150;
+    QSettings().remove("layout");
+    gui::MainWindow window;
+    const auto hideBeforeDestruction = qScopeGuard([&]() { window.hide(); });
+    auto *properties = window.findChild<QDockWidget *>("PropertiesDock");
+    auto *layers = window.findChild<QDockWidget *>("LayersDock");
+    require(properties && layers, "Side docks are missing");
+
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.showNormal();
+    QApplication::processEvents();
+    const QSize compactSize = window.minimumSizeHint();
+    const QSize expandedSize = compactSize + kExtraWindowSize;
+
+    window.resize(expandedSize);
+    window.showMaximized();
+    window.resizeDocks({properties, layers}, {properties->width() + kExtraDockWidth,
+                                             layers->width() + kExtraDockWidth}, Qt::Horizontal);
+    QApplication::processEvents();
+    const int propertiesWidth = properties->width();
+    const int layersWidth = layers->width();
+
+    window.showMinimized();
+    window.resize(compactSize);
+    window.layout()->setGeometry(window.contentsRect());
+    require(properties->width() < propertiesWidth || layers->width() < layersWidth,
+            "The minimized layout did not constrain the side docks");
+    window.resize(expandedSize);
+    window.showMaximized();
+    QApplication::processEvents();
+    require(properties->width() == propertiesWidth && layers->width() == layersWidth,
+            "The side docks did not regain their widths after minimization");
+
+#ifdef Q_OS_WIN
+    QResizeEvent restoredGeometry(compactSize, expandedSize);
+    QApplication::sendEvent(window.windowHandle(), &restoredGeometry);
+    window.showNormal();
+    window.resize(compactSize);
+    QApplication::processEvents();
+    require(properties->width() < propertiesWidth || layers->width() < layersWidth,
+            "The restored window did not constrain the side docks");
+
+    QResizeEvent snappedGeometry(expandedSize, compactSize);
+    QApplication::sendEvent(window.windowHandle(), &snappedGeometry);
+    window.resize(expandedSize);
+    window.showMaximized();
+    QApplication::processEvents();
+    require(properties->width() == propertiesWidth && layers->width() == layersWidth,
+            "The side docks did not regain their widths after snap maximize");
+#endif
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -274,6 +328,7 @@ int main(int argc, char **argv) {
             verifyDockLayout(window);
         }
         verifyMaximizedDockRestore();
+        verifySideDockWidthsAcrossWindowResizes();
         QTextStream(stdout) << "Dock layout passed\n";
         return 0;
     }

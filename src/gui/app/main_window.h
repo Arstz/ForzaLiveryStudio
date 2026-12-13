@@ -232,6 +232,9 @@ private:
     ExternalDropKind classifyExternalDropPath(const QString &path) const;
     bool handleExternalDropUrls(const QList<QUrl> &urls);
     QStringList idsForIndex(const QModelIndex &index) const;
+    bool isVisibleSideDock(QDockWidget &dock) const;
+    void preserveSideDockWidths();
+    void restoreSideDockWidths();
     void scheduleLayoutRepaint();
     void repaintLayout();
     void normalizeDockResizeCursor();
@@ -304,6 +307,8 @@ private:
     bool defaultLayoutPending_ = false;
     bool layoutInitialized_ = false;
     bool layoutRepaintPending_ = false;
+    bool layoutRepainted_ = false;
+    bool sideDockWidthRestorePending_ = false;
     bool syncingSelection_ = false;
     bool updatingSelectionFromTree_ = false;
     bool loadingProperties_ = false;
@@ -331,6 +336,11 @@ private:
     };
     QVector<DockCollapseButton> dockCollapseButtons_;
     QVector<QDockWidget *> dockWidgets_;
+    struct SideDockWidth {
+        QDockWidget *dock;
+        int width;
+    };
+    QVector<SideDockWidth> sideDockWidthsBeforeResize_;
 
     struct ShortcutAction {
         QString id;

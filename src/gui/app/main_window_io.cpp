@@ -1715,6 +1715,7 @@ void MainWindow::resetLayout() {
         applyDefaultLayoutSizes();
         syncDockCollapseButtons();
     }
+    sideDockWidthsBeforeResize_.clear();
     QSettings settings;
     settings.remove(QStringLiteral("layout/state"));
     settings.remove(QStringLiteral("layout/geometry"));
