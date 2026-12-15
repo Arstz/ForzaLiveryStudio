@@ -9,17 +9,17 @@ I ~hate~ love this name. A standalone C++ QT editor for Forza vinyl groups and l
 </p>
 
 <p align="center">
-  <img src="docs/Images/LiveryInGame.png" alt="Forza Livery Studio main workspace" width="100%">
+  <img src="docs/Images/Legacy/LiveryInGame.png" alt="Forza Livery Studio main workspace" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/Images/LiveryEditing2.png" alt="Forza Livery Studio editor preview" width="49%">
-  <img src="docs/Images/LiveryEditing1.png" alt="Forza Livery Studio livery preview" width="49%">
+  <img src="docs/Images/Legacy/LiveryEditing2.png" alt="Forza Livery Studio editor preview" width="49%">
+  <img src="docs/Images/Legacy/LiveryEditing1.png" alt="Forza Livery Studio livery preview" width="49%">
 </p>
 
 <p align="center">
-  <img src="docs/Images/GroupEdit.png" alt="Forza Livery Studio design tools" width="49%">
-  <img src="docs/Images/GroupInGame.png" alt="Forza Livery Studio car preview" width="49%">
+  <img src="docs/Images/Legacy/GroupEdit.png" alt="Forza Livery Studio design tools" width="49%">
+  <img src="docs/Images/Legacy/GroupInGame.png" alt="Forza Livery Studio car preview" width="49%">
 </p>
 
 ## Features
