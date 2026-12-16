@@ -1,5 +1,6 @@
 #include "bucket_fill.h"
 #include "cubic_contour.h"
+#include "svg_vector_objects.h"
 
 #include <QCoreApplication>
 #include <QPainter>
@@ -16,6 +17,31 @@ void require(bool ok, const char *message) {
 }
 double norm(QPointF p) {
     return std::hypot(p.x(), p.y());
+}
+
+void compoundSvgLettersConvertIndividually() {
+    QFile file(QStringLiteral(FLS_SOURCE_DIR "/tools/tests/fixtures/dunlop-1.svg"));
+    require(file.open(QIODevice::ReadOnly), "Could not open the Dunlop SVG");
+    const auto document = gui::extractSvgVectorObjects(file.readAll(), QSize(2500, 494));
+    const QPointF letters[] = {{600, 248}, {890, 235}, {1280, 245},
+                               {1510, 250}, {1755, 245}, {2095, 244}};
+    const int loopCounts[] = {2, 1, 1, 1, 2, 2};
+    for (int i = 0; i < 6; ++i) {
+        const auto hit = gui::svgVectorObjectAt(document, letters[i]);
+        require(hit.valid() && hit.color == Qt::black, "Expected a black letter");
+        for (int j = 0; j < 6; ++j)
+            require(hit.path.contains(letters[j]) == (i == j),
+                    "Bucket preview must contain only the selected letter");
+        QString error;
+        const auto loops = gui::cubicPathLoops(hit.path, &error);
+        if (loops.size() != loopCounts[i])
+            qWarning() << "DUNLOP"[i] << hit.path.boundingRect() << error;
+        require(loops.size() == loopCounts[i] && gui::buildPenContour(loops).valid(),
+                "Each letter must convert to one Pen contour with its own cutouts");
+    }
+    for (const QPointF hole : {QPointF(680, 235), QPointF(1850, 245), QPointF(2160, 209)})
+        require(gui::svgVectorObjectAt(document, hole).color == QColor("#ffe100"),
+                "A letter cutout should expose the yellow background");
 }
 
 void geometry() {
@@ -690,6 +716,7 @@ int main(int argc, char **argv) {
             replayImage(argc, argv);
             return 0;
         }
+        compoundSvgLettersConvertIndividually();
         geometry();
         contourEdits();
         masks(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{});

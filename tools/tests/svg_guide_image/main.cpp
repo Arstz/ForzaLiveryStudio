@@ -94,6 +94,27 @@ int main(int argc, char **argv) {
         return fail(QStringLiteral("SVG paint order or nested transform extraction failed"));
     }
 
+    const QByteArray compoundSvg = QByteArrayLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\">"
+        "<path fill-rule=\"evenodd\" fill=\"#00aa55\" transform=\"translate(2 1)\" "
+        "d=\"M10 10H30V30H10Z M15 15H25V25H15Z M0 0H38V38H0Z\"/>"
+        "<path fill-rule=\"nonzero\" d=\"M50 0H90V40H50Z M60 10H80V30H60Z\"/>"
+        "</svg>");
+    const auto compound = gui::extractSvgVectorObjects(compoundSvg, QSize(100, 40));
+    const auto ring = gui::svgVectorObjectAt(compound, QPointF(5, 5));
+    const auto island = gui::svgVectorObjectAt(compound, QPointF(22, 21));
+    const auto solid = gui::svgVectorObjectAt(compound, QPointF(70, 20));
+    if (!ring.valid() || !island.valid() || ring.objectIndex == island.objectIndex
+        || ring.color != island.color || ring.path.contains(QPointF(22, 21))
+        || gui::svgVectorObjectAt(compound, QPointF(13, 12)).valid()
+        || island.path.boundingRect() != QRectF(17, 16, 10, 10)) {
+        return fail(QStringLiteral("Even-odd SVG holes and islands must follow nesting, not path order"));
+    }
+    if (!solid.valid() || solid.path.boundingRect() != QRectF(50, 0, 40, 40)
+        || solid.path.elementCount() != 5) {
+        return fail(QStringLiteral("A nested same-winding outline must not become a Pen cutout"));
+    }
+
     const QByteArray gradientSvg = QByteArrayLiteral(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
         "<defs><linearGradient id=\"g\"><stop stop-color=\"red\"/>"

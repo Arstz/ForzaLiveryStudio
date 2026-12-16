@@ -149,8 +149,11 @@ Turn off **Always on top** so the group covers the extra vinyl.
 
 Bucket can trace either pixels or vector artwork. On a raster guide,
 `Shift`-click keeps the outer boundary and drops the holes. On an SVG
-guide, the normal click uses the original curves of the filled object
-where possible. Hold `Shift` to switch to pixel tracing and use
+guide, a normal click selects a filled region using its original curves
+where possible. If a logo stores several separate letters in one SVG
+path, you can select each letter individually. Holes stay with the
+letter, so clicking the rim of an O keeps its center open.
+Hold `Shift` to switch to pixel tracing and use
 **Tolerance**. FLS also uses pixel tracing when the SVG artwork cannot
 provide the outline directly.
 

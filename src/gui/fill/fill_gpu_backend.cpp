@@ -2,6 +2,7 @@
 #include "lining_score.h"
 #include "profile_fit_compute.h"
 
+#include <QByteArray>
 #include <QtGlobal>
 
 #ifdef FLS_HAS_CUDA

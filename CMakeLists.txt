@@ -895,6 +895,7 @@ if(FLS_BUILD_TESTS)
         src/gui/widgets/image_io.h
     )
     target_include_directories(fls_svg_guide_image_tests PRIVATE
+        src/core
         src/gui/fill
         src/gui/widgets
     )
@@ -951,6 +952,7 @@ if(FLS_BUILD_TESTS)
     add_test(NAME region_pen_conversion COMMAND fls_region_pen_conversion_tests)
 
     add_executable(fls_cubic_contour_tests
+        src/gui/fill/svg_vector_objects.cpp
         src/gui/fill/polygon_mesh.cpp
         tools/tests/cubic_contour/main.cpp
         src/gui/fill/cubic_contour.cpp
@@ -960,7 +962,7 @@ if(FLS_BUILD_TESTS)
     )
     target_include_directories(fls_cubic_contour_tests PRIVATE src/core src/gui/fill src/gui/widgets)
     target_compile_definitions(fls_cubic_contour_tests PRIVATE FLS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(fls_cubic_contour_tests PRIVATE Qt6::Core Qt6::Gui ZLIB::ZLIB)
+    target_link_libraries(fls_cubic_contour_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Svg ZLIB::ZLIB)
     add_test(NAME cubic_contour COMMAND fls_cubic_contour_tests)
 
 else()

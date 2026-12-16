@@ -1,5 +1,7 @@
 #include "svg_vector_objects.h"
 
+#include "fill_contour.h"
+
 #include <QtSvg/QSvgRenderer>
 
 #include <algorithm>
@@ -45,6 +47,93 @@ QString unsupportedSvgFeature(const QByteArray &svg, const std::function<bool()>
         }
     }
     return reader.hasError() ? QStringLiteral("invalid XML") : QString();
+}
+
+struct SvgBoundary {
+    QPainterPath path;
+    QRectF bounds;
+    int winding = 0;
+    int component = -1;
+};
+
+QVector<SvgBoundary> svgBoundaries(const QPainterPath &path,
+                                   const std::function<bool()> &cancelled) {
+    QVector<SvgBoundary> boundaries;
+    for (int i = 0; i < path.elementCount();) {
+        const QPointF start = path.elementAt(i++);
+        QPainterPath outline(start);
+        double area = 0.0;
+        while (i < path.elementCount() && !path.elementAt(i).isMoveTo()) {
+            if (cancelled && cancelled()) return {};
+            const auto element = path.elementAt(i++);
+            FillBoundarySegment segment{outline.currentPosition(), {}, element};
+            if (element.isCurveTo()) {
+                segment = {outline.currentPosition(), element, path.elementAt(i + 1),
+                           true, path.elementAt(i)};
+                i += 2;
+            }
+            segment.appendTo(outline);
+            area += segment.signedArea();
+        }
+        area += FillBoundarySegment{outline.currentPosition(), {}, start}.signedArea();
+        outline.closeSubpath();
+        if (!outline.isEmpty()) {
+            boundaries.push_back({outline, outline.boundingRect(), area < 0 ? -1 : 1});
+        }
+    }
+
+    return boundaries;
+}
+
+// A Pen contour has one outer boundary. Keep the original cubics for each
+// filled component, including any holes, even when SVG packs a word into one path.
+QVector<QPainterPath> svgFillComponents(const QPainterPath &path,
+                                       const std::function<bool()> &cancelled) {
+    int next = 1;
+    while (next < path.elementCount() && !path.elementAt(next).isMoveTo()) ++next;
+    if (next >= path.elementCount()) return {path};
+
+    auto boundaries = svgBoundaries(path, cancelled);
+    std::sort(boundaries.begin(), boundaries.end(), [](const auto &a, const auto &b) {
+        if (a.bounds.left() != b.bounds.left()) return a.bounds.left() < b.bounds.left();
+        if (a.bounds.width() != b.bounds.width()) return a.bounds.width() > b.bounds.width();
+        return a.bounds.height() > b.bounds.height();
+    });
+
+    QVector<QPainterPath> components;
+    QVector<const SvgBoundary *> active;
+    for (SvgBoundary &boundary : boundaries) {
+        if (cancelled && cancelled()) return {};
+        active.removeIf([&](const SvgBoundary *other) {
+            return other->bounds.right() < boundary.bounds.left();
+        });
+        const SvgBoundary *parent = nullptr;
+        for (const SvgBoundary *other : active) {
+            if (!other->bounds.intersects(boundary.bounds)) continue;
+            if (other->bounds.contains(boundary.bounds) && other->path.contains(boundary.path)) {
+                parent = other;
+            } else if (other->path.intersects(boundary.path)) {
+                // Crossing outlines share a fill rule and cannot be separated by containment.
+                return {path};
+            }
+        }
+        const int outside = parent ? parent->winding : 0;
+        boundary.winding = path.fillRule() == Qt::OddEvenFill
+            ? 1 - outside : outside + boundary.winding;
+        if (outside == 0) {
+            boundary.component = components.size();
+            components.push_back(boundary.path);
+            components.back().setFillRule(path.fillRule());
+        } else {
+            boundary.component = parent->component;
+            if (boundary.winding == 0) {
+                components[boundary.component].addPath(boundary.path);
+            }
+        }
+        active.push_back(&boundary);
+    }
+
+    return components;
 }
 
 class SvgCaptureEngine final : public QPaintEngine {
@@ -94,7 +183,7 @@ public:
             QColor color = brush.color();
             color.setAlphaF(std::clamp(color.alphaF() * opacity, 0.0, 1.0));
             if (color.alpha() > 0) {
-                objects.push_back({transform.map(path), color});
+                appendFill(transform.map(path), color);
             }
             return;
         }
@@ -114,7 +203,7 @@ public:
         }
         QColor color = pen.color();
         color.setAlphaF(std::clamp(color.alphaF() * opacity, 0.0, 1.0));
-        objects.push_back({transform.map(stroke), color});
+        appendFill(transform.map(stroke), color);
     }
 
     void drawPixmap(const QRectF &, const QPixmap &, const QRectF &) override {
@@ -170,7 +259,7 @@ public:
                 QPainterPath glyph;
                 glyph.addText(position + QPointF(offset, 0.0), font, QString(character));
                 if (!glyph.isEmpty()) {
-                    objects.push_back({transform.map(glyph), color});
+                    appendFill(transform.map(glyph), color);
                 }
                 prefix.append(character);
             }
@@ -184,7 +273,7 @@ public:
         if (glyphs.isEmpty()) {
             markUnsupported(QStringLiteral("a font without vector glyph outlines"));
         } else {
-            objects.push_back({transform.map(glyphs), color});
+            appendFill(transform.map(glyphs), color);
         }
     }
 
@@ -193,6 +282,12 @@ public:
 
 private:
     const std::function<bool()> &cancelled_;
+
+    void appendFill(const QPainterPath &path, const QColor &color) {
+        for (const auto &component : svgFillComponents(path, cancelled_)) {
+            objects.push_back({component, color});
+        }
+    }
 
     void markUnsupported(const QString &feature) {
         if (fallbackReason.isEmpty()) {

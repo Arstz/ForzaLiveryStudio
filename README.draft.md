@@ -13,7 +13,8 @@ FLS is built with C++ and Qt 6. It reads and writes game files without modifying
 [Download the latest release](https://github.com/Arstz/ForzaLiveryStudio/releases/latest) · [Feature showcase](#feature-showcase) · [Game support](#game-support) · [Getting started](#getting-started) · [Discord](https://discord.gg/s5B2tExv3k)
 
 <p align="center">
-  <img src="docs/Images/Legacy/LiveryEditing2.png" alt="Editing a car livery in Forza Livery Studio" width="50%"><img src="docs/Images/Legacy/LiveryEditing1.png" alt="Previewing the livery on the car in 3D" width="50%">
+  <img src="docs/Images/Legacy/LiveryEditing2.png" alt="Editing a car livery in Forza Livery Studio" width="49%">
+  <img src="docs/Images/Legacy/LiveryEditing1.png" alt="Previewing the livery on the car in 3D" width="49%">
 </p>
 
 ## Feature showcase
@@ -44,7 +45,7 @@ A single path defines the center of a pinstripe. Lining fits vinyl shapes along 
 
 ### SVG artwork
 
-<!-- ![Tracing the original curves of an SVG logo and comparing the vinyl result](docs/Images/SVG.gif) -->
+![Working with SVG artwork in Forza Livery Studio](docs/Images/gifs/gif_svg.gif)
 
 For supported SVG objects, Bucket reads the original curves directly. FLS also exports vinyl groups and full liveries as SVGs, preserving shape placement and masks for further work in a vector editor.
 
@@ -54,19 +55,14 @@ For supported SVG objects, Bucket reads the original curves directly. FLS also e
 
 A stripe moves across the fender and door in 3D as it slides over the UV map in 2D. Paint finishes and body kits update live, too.
 
-### In game
-
-![Finished livery in Forza](docs/Images/Legacy/LiveryInGame.png)
-
 ## Game support
 
-FLS imports and exports **vinyl groups and liveries** across 13 Forza titles, including the Xbox 360 games. Cross-game remapping lets older designs use equivalent shapes from the destination game's catalogue.
+FLS imports and exports **vinyl groups and liveries** across **ALL** Forza titles, including the Xbox 360 games. Cross-game remapping lets older designs use equivalent shapes from the destination game's catalogue.
 
-<!-- Each pair shares a line so whitespace doesn't separate the images. Widths match their aspect ratios for equal heights. -->
 <p align="center">
-  <img src="docs/Images/FH6.png" alt="Livery in Forza Horizon 6" align="top" width="50%"><img src="docs/Images/FM2023.png" alt="Livery in Forza Motorsport (2023)" align="top" width="50%"><br>
-  <img src="docs/Images/fh5.png" alt="Livery in Forza Horizon 5" align="top" width="44.8276%"><img src="docs/Images/fh4.png" alt="Livery in Forza Horizon 4" align="top" width="55.1724%"><br>
-  <img src="docs/Images/fh3.png" alt="Livery in Forza Horizon 3" align="top" width="47.8462%"><img src="docs/Images/fh2.png" alt="Livery in Forza Horizon 2" align="top" width="52.1538%">
+  <a href="docs/Images/FH6.png"><img src="docs/Images/Gallery/FH6.png" alt="Livery in Forza Horizon 6" width="48.5%" align="top" hspace="2" vspace="2"></a><a href="docs/Images/FM2023.png"><img src="docs/Images/Gallery/FM2023.png" alt="Livery in Forza Motorsport (2023)" width="48.5%" align="top" hspace="2" vspace="2"></a><br>
+  <a href="docs/Images/fh5.png"><img src="docs/Images/Gallery/fh5.png" alt="Livery in Forza Horizon 5" width="48.5%" align="top" hspace="2" vspace="2"></a><a href="docs/Images/fh4.png"><img src="docs/Images/Gallery/fh4.png" alt="Livery in Forza Horizon 4" width="48.5%" align="top" hspace="2" vspace="2"></a><br>
+  <a href="docs/Images/fh3.png"><img src="docs/Images/Gallery/fh3.png" alt="Livery in Forza Horizon 3" width="48.5%" align="top" hspace="2" vspace="2"></a><a href="docs/Images/fh2.png"><img src="docs/Images/Gallery/fh2.png" alt="Livery in Forza Horizon 2" width="48.5%" align="top" hspace="2" vspace="2"></a>
 </p>
 
 | Game | Export options |
@@ -82,7 +78,7 @@ FLS imports and exports **vinyl groups and liveries** across 13 Forza titles, in
 
 For **Motorsport (2023)**, WGS support relies on the game's built-in import from a Horizon 5 profile.
 
-> **Back up your saves before exporting.** For [WGS exports](docs/WGS.md), close the game and wait for cloud sync to finish.
+> **Back up your saves before exporting.** 
 
 ## Getting started
 
