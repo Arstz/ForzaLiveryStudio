@@ -309,6 +309,7 @@ bool testMovedBareShapeFraming() {
                     group->append(std::move(first));
                     top->append(std::move(group));
                 } else {
+                    first->marker = QByteArray("\x00\x02", 2);
                     top->append(std::move(first));
                 }
                 auto moved = logo ? makeLogo(QStringLiteral("moved"), 204, 36.0, 48.0)
@@ -318,6 +319,11 @@ bool testMovedBareShapeFraming() {
                 fls::exportCLivery(project, temporary.path());
                 const auto clean = fls::readLiveryPayload(temporary.path());
                 const auto sections = fls::buildLiverySections(clean.body, clean.sectionCounts);
+                const auto *initial = firstShape(sections[2].subtree);
+                if (!precedingGroup && (!initial || initial->marker != QByteArray("\x02", 1))) {
+                    qCritical() << "shape moved to section start retained sibling state";
+                    return false;
+                }
                 const auto *terminal = terminalShape(sections[2].subtree);
                 const QByteArray expectedMarker = mask ? QByteArray("\x01\x02", 2)
                                                       : QByteArray("\x00\x02", 2);

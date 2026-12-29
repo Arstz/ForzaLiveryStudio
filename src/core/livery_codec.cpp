@@ -789,12 +789,6 @@ bool hasSourceArtworkMarker(const scene::Shape &shape) {
             && static_cast<quint8>(shape.marker[1]) == 0x02);
 }
 
-bool liveryArtworkBare(const scene::Shape &shape, bool fallback) {
-    // A bare lead belongs to the first child, not to the shape's identity.
-    // Imported first children can move behind another shape or group.
-    return fallback && (!hasSourceArtworkMarker(shape) || shape.marker.size() == 1);
-}
-
 quint8 liveryArtworkLead(const scene::Shape &shape, quint8 fallback,
                          bool previousShapeMask) {
     quint8 lead = fallback;
@@ -1237,7 +1231,7 @@ void appendStructuralSection(QByteArray &body, const scene::Group *sectionGroup,
             const quint8 fallbackLead = previousShapeMask ? 0x01 : 0x00;
             const quint8 lead = framing.nativeMarkers ? fallbackLead : liveryArtworkLead(
                 *child.shape, fallbackLead, previousShapeMask);
-            const bool bare = liveryArtworkBare(*child.shape, !hasPreviousSibling);
+            const bool bare = !hasPreviousSibling;
             const bool artworkMask = appendLiveryArtworkRecord(
                 body, child, 0.0, 0.0, lead, bare, worldAdjustment);
             previousWasGroup = false;
