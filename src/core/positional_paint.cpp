@@ -15,11 +15,34 @@ namespace {
 constexpr int kRecordSize = kPositionalPaintRecordSize;
 constexpr int kBlockOverhead = kPositionalPaintBlockOverhead;
 constexpr int kLiveryOverlaySlot = 1;
+constexpr int kRimsSlot = 6;
+constexpr int kRimGroup2Slot = 30;
+constexpr int kRimBarrelSlot = 32;
 constexpr char kLiveryOverlayEnabled = '\0';
 constexpr char kLiveryOverlayDisabled = '\x01';
 constexpr quint32 kCustomColorSelector = 0xffffffffu;
 constexpr std::array<int, 3> kRecordCounts = {20, 30, 34};
 using namespace material_hashes::binding;
+
+struct RimGroup {
+    int slot;
+    quint64 hash;
+    int channel;
+};
+
+constexpr std::array<RimGroup, 2> kRimGroups = {{
+    {kRimGroup2Slot, kRims2, 1},
+    {kRimBarrelSlot, kRimsInner, 2},
+}};
+
+quint64 rimGroupHash(quint64 hash) {
+    for (const auto &group : kRimGroups) {
+        if (hash == group.hash || hash == kFrontWheelPaint[group.channel]
+            || hash == kRearWheelPaint[group.channel]) return group.hash;
+    }
+
+    return kRims;
+}
 
 bool validPaintBlock(const QByteArray &block) {
     const int recordCount = (static_cast<int>(block.size()) - kBlockOverhead) / kRecordSize;
@@ -91,6 +114,27 @@ void patchRecord(QByteArray &record, const LiveryPaintMaterial &material,
     }
 }
 
+LiveryPaintMaterial normalizedWheelPaint(LiveryPaintMaterial material) {
+    material.materialHash = kRims;
+    if (!material.primary.enabled) material.primary = {};
+    if (!material.secondary.enabled) material.secondary = {};
+    if (material.manufacturerSelector == kCustomColorSelector && material.finish == 0) {
+        if (material.primary.enabled || material.secondary.enabled) material.finish = 1;
+        else material.manufacturerSelector = 0;
+    }
+
+    return material;
+}
+
+void mergeWheelPaint(std::optional<LiveryPaintMaterial> &shared, const LiveryPaintMaterial &material) {
+    const auto normalized = normalizedWheelPaint(material);
+
+    if (shared && *shared != normalized) {
+        throw std::runtime_error("destination requires shared wheel paint");
+    }
+    shared = normalized;
+}
+
 std::optional<LiveryPaintMaterial> wheelOverride(const LiveryPaintState &state) {
     std::optional<LiveryPaintMaterial> result;
     const LiveryPaintMaterial *base = state.find(kRims);
@@ -100,13 +144,7 @@ std::optional<LiveryPaintMaterial> wheelOverride(const LiveryPaintState &state) 
             if (material == nullptr) {
                 continue;
             }
-            LiveryPaintMaterial normalized = *material;
-            normalized.materialHash = kRims;
-            if (!result) {
-                result = normalized;
-            } else if (*result != normalized) {
-                throw std::runtime_error("destination requires shared wheel paint");
-            }
+            mergeWheelPaint(result, *material);
         }
     }
     if (result) {
@@ -114,9 +152,7 @@ std::optional<LiveryPaintMaterial> wheelOverride(const LiveryPaintState &state) 
             const bool present = std::any_of(hashes.begin(), hashes.end(), [&state](quint64 hash) {
                 return state.find(hash) != nullptr;
             });
-            if (!present && (base == nullptr || *base != *result)) {
-                throw std::runtime_error("destination requires shared wheel paint");
-            }
+            if (!present) mergeWheelPaint(result, base ? *base : LiveryPaintMaterial{});
         }
     }
 
@@ -220,6 +256,50 @@ std::optional<quint32> positionalLiveryOverlaySelector(const LiveryPaintState &p
     return isManufacturerPaint(overlay) ? std::optional<quint32>(overlay.manufacturerSelector) : std::nullopt;
 }
 
+std::vector<quint64> wheelPaintBindings(quint64 hash) {
+    const quint64 group = rimGroupHash(hash);
+    std::vector<quint64> bindings{hash};
+    if (group != kRims && group != hash) bindings.push_back(group);
+    if (hash != kRims) bindings.push_back(kRims);
+
+    return bindings;
+}
+
+void expandPositionalWheelPaint(LiveryPaintState &paint) {
+    const auto &source = paint.positionalSource;
+    const auto *shared = paint.find(kRims);
+    if (!shared || !validPaintBlock(source) || source.size() < kBlockOverhead + (kRimBarrelSlot + 1) * kRecordSize
+        || decodeRecord(source.mid(1 + kRimsSlot * kRecordSize, kRecordSize), kRims) != *shared) return;
+
+    for (const auto &group : kRimGroups) {
+        if (paint.find(group.hash)) continue;
+        const auto record = decodeRecord(source.mid(1 + group.slot * kRecordSize, kRecordSize), group.hash);
+        if (hasSelectedPaint(record) || record.finish != 0) paint.ensure(group.hash) = record;
+    }
+}
+
+void applySharedWheelPaint(LiveryPaintState &paint, const QVector<LiveryPaintMaterial> &wheelSlots) {
+    QHash<quint64, std::optional<LiveryPaintMaterial>> groups;
+    const auto *base = paint.find(kRims);
+
+    if (wheelSlots.isEmpty()) return;
+    if (!paint.positionalSource.isEmpty() && std::none_of(wheelSlots.cbegin(), wheelSlots.cend(),
+            [&paint](const LiveryPaintMaterial &slot) {
+                return slot.materialHash != kRims && paint.find(slot.materialHash) != nullptr;
+            })) return;
+    for (const auto &material : wheelSlots) mergeWheelPaint(groups[rimGroupHash(material.materialHash)], material);
+    if (!groups.contains(kRims)) groups[kRims] = groups.value(rimGroupHash(wheelSlots.front().materialHash));
+    if (base && normalizedWheelPaint(*base) == *groups.value(kRims)) groups[kRims] = *base;
+    paint.materials.removeIf([](const LiveryPaintMaterial &material) {
+        return isWheelPaintBinding(material.materialHash);
+    });
+    for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+        auto &material = paint.ensure(it.key());
+        material = *it.value();
+        material.materialHash = it.key();
+    }
+}
+
 QByteArray encodePositionalPaint(const Project &project, int recordCount, const QString &game) {
     const auto projected = manufacturerPaintForGame(project.liveryPaint, project.carId, game);
     const auto &state = projected ? *projected : project.liveryPaint;
@@ -239,6 +319,13 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
     bool changedWheels = false;
     if (std::find(kRecordCounts.begin(), kRecordCounts.end(), recordCount) == kRecordCounts.end()) {
         throw std::runtime_error("invalid destination paint record count");
+    }
+    if (!wheels && recordCount <= kRimGroup2Slot) {
+        std::optional<LiveryPaintMaterial> shared;
+        if (const auto *rim = state.find(kRims)) mergeWheelPaint(shared, *rim);
+        for (const auto &group : kRimGroups) {
+            if (const auto *material = state.find(group.hash)) mergeWheelPaint(shared, *material);
+        }
     }
     for (int slot = 0; slot < recordCount; ++slot) {
         const quint64 hash = slot < static_cast<int>(kPositionalPaintSlots.size()) ? kPositionalPaintSlots[slot] : 0;
@@ -261,8 +348,12 @@ QByteArray encodePositionalPaint(const Project &project, int recordCount, const 
             detail::appendLeU32(finish, exportedPaintFinish(detail::readLeU32(record, 31), sourceGame, game));
             record.replace(31, finish.size(), finish);
         }
-        if (slot >= 30 && (changedWheels || !retained)) {
-            const LiveryPaintMaterial *rim = wheels ? &*wheels : state.find(kRims);
+        if (slot >= kRimGroup2Slot) {
+            const LiveryPaintMaterial *rim = nullptr;
+            for (const auto &group : kRimGroups) {
+                if (!wheels && group.slot == slot) rim = state.find(group.hash);
+            }
+            if (!rim && (changedWheels || !retained)) rim = wheels ? &*wheels : state.find(kRims);
             if (rim != nullptr) {
                 patchRecord(record, *rim, sourceGame, game, !retained, true);
             }

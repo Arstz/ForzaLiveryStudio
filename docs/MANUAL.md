@@ -203,6 +203,11 @@ provide the outline directly.
 
 ## Car preview and paint controls
 
+- **Paint slots.** The loaded model and selected parts determine which slots
+  appear. Surfaces that share a slot change together. Wheel slots inherit
+  their group or shared rim paint until you edit them individually. If the
+  destination game combines several slots, give them the same finish and
+  colors before exporting.
 - **Paint finish and color.** Use **Manufacturer / default** or **Tint**
   in the material list for the standard finish on that slot. Open
   **Special** for additional finishes. Finishes with two editable colors

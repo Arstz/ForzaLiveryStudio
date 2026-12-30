@@ -8,6 +8,7 @@
 #include "material_hashes.h"
 #include "matrix_math.h"
 #include "paint_database.h"
+#include "positional_paint.h"
 #include "scene_codec.h"
 #include "vinyl_decoder.h"
 #include "vinyl_flattener.h"
@@ -1183,7 +1184,8 @@ QByteArray normalizedCreatorTag(const Project &project) {
 QByteArray buildLiveryDescriptorTable(const Project &project) {
     const QString game = QStringLiteral("FH6");
     const auto projected = manufacturerPaintForGame(project.liveryPaint, project.carId, game);
-    const auto &paintState = projected ? *projected : project.liveryPaint;
+    auto paintState = projected ? *projected : project.liveryPaint;
+    expandPositionalWheelPaint(paintState);
     QVector<quint64> recordHashes;
     recordHashes.reserve(static_cast<qsizetype>(
         material_hashes::binding::kLiveryMaterials.size()
@@ -1213,28 +1215,10 @@ QByteArray buildLiveryDescriptorTable(const Project &project) {
     table.append(QByteArray(6, '\0'));
 
     const auto appendMaterial = [&paintState, &table, &game](quint64 hash, quint32 defaultSelector) {
-        const LiveryPaintMaterial *paint = paintState.find(hash);
-        const bool axlePaint = material_hashes::contains(
-            material_hashes::binding::kFrontWheelPaint, hash)
-            || material_hashes::contains(
-                material_hashes::binding::kRearWheelPaint, hash);
-        const auto hasExplicitPaint = [](const LiveryPaintMaterial *candidate) {
-            return candidate != nullptr
-                && (candidate->primary.enabled || candidate->secondary.enabled
-                    || candidate->finish != 0);
-        };
-        // Older editor exports only wrote the generic rim records. Materialize
-        // those values into Forza's axle records so reopening and re-exporting
-        // an existing project repairs it without requiring another UI edit.
-        if (axlePaint && !hasExplicitPaint(paint)) {
-            for (quint64 fallbackHash : material_hashes::binding::kWheelPaintGroups) {
-                const LiveryPaintMaterial *fallback = paintState.find(fallbackHash);
-                if (hasExplicitPaint(fallback)) {
-                    paint = fallback;
-                    break;
-                }
-            }
-        }
+        const auto wheel = isWheelPaintBinding(hash)
+            ? resolvePaint(&paintState, wheelPaintBindings(hash)) : std::nullopt;
+        const LiveryPaintMaterial *paint = wheel ? &*wheel : paintState.find(hash);
+
         appendLeU64(table, hash);
         table.append('\x02');
         table.append(paint != nullptr && paint->primary.enabled ? '\x01' : '\0');

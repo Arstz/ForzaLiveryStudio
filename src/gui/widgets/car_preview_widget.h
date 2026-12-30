@@ -67,6 +67,7 @@ public:
 
     QColor basePaint() const;
     void setBasePaint(const QColor &color);
+    void prepareSharedWheelPaint(fls::Project &destination) const;
     int liveryTextureScale() const;
     void setLiveryTextureScale(int scale);
     void setLoadCarTextures(bool enabled);

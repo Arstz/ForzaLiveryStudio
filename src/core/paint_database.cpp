@@ -201,6 +201,65 @@ bool sameStripeColors(const ManufacturerPaintPreset &first, const ManufacturerPa
 
 } // namespace
 
+bool isWheelPaintBinding(quint64 hash) {
+    using material_hashes::contains;
+
+    return contains(kFrontWheelPaint, hash) || contains(kRearWheelPaint, hash)
+        || contains(kWheelPaintGroups, hash);
+}
+
+bool usesPositionalPaintSelectors(const LiveryPaintState &paint) {
+    if (!paint.manufacturerGame.isEmpty()) return paint.manufacturerGame != QStringLiteral("FH6");
+
+    return !paint.positionalSource.isEmpty() || (!paint.game.isEmpty() && paint.game != QStringLiteral("FH6"));
+}
+
+bool hasSelectedPaint(const LiveryPaintMaterial &paint) {
+    return paint.primary.enabled || paint.secondary.enabled
+        || paint.manufacturerSelector != 0xffffffffu;
+}
+
+std::optional<LiveryPaintMaterial> resolvePaint(
+    const LiveryPaintState *paintState, const std::vector<quint64> &hashes) {
+    if (paintState == nullptr) {
+        return std::nullopt;
+    }
+    const LiveryPaintMaterial *fallback = nullptr;
+    const LiveryPaintMaterial *colorSource = nullptr;
+    const LiveryPaintMaterial *finishSource = nullptr;
+    const bool wheelPaint = !hashes.empty() && isWheelPaintBinding(hashes.front());
+
+    for (quint64 hash : hashes) {
+        const LiveryPaintMaterial *paint = paintState->find(hash);
+        if (paint == nullptr) {
+            continue;
+        }
+        if (fallback == nullptr) {
+            fallback = paint;
+        }
+        const bool hasColor = hasSelectedPaint(*paint);
+        if (wheelPaint && (hasColor || paint->finish != 0)) {
+            return *paint;
+        }
+        if (colorSource == nullptr && hasColor) {
+            colorSource = paint;
+        }
+        if (finishSource == nullptr && paint->finish != 0) {
+            finishSource = paint;
+        }
+    }
+    if (fallback == nullptr) {
+        return std::nullopt;
+    }
+    LiveryPaintMaterial resolved = colorSource != nullptr
+        ? *colorSource : *fallback;
+    if (finishSource != nullptr && resolved.manufacturerSelector == 0xffffffffu) {
+        resolved.finish = finishSource->finish;
+    }
+
+    return resolved;
+}
+
 QJsonObject gamePaintDatabase(const QString &game) {
     return paintDatabase().value(game.isEmpty() ? QStringLiteral("FH6") : game).toObject();
 }

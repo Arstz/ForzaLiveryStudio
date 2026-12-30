@@ -7,13 +7,9 @@
 
 #include <QJsonArray>
 #include <QRegularExpression>
-#include <QSet>
 
 namespace gui {
 namespace {
-
-constexpr int kPositionalBindingCount =
-    static_cast<int>(fls::material_hashes::binding::kPositionalPaintSlots.size()) - 1;
 
 QString displayName(QString name) {
     name.replace(QLatin1Char('_'), QLatin1Char(' '));
@@ -23,6 +19,12 @@ QString displayName(QString name) {
 }
 
 } // namespace
+
+bool CarPaintSlot::inheritsBody() const {
+    using namespace fls::material_hashes::binding;
+
+    return hash() != kBodyPaint && fls::material_hashes::contains(bindings, kBodyPaint);
+}
 
 QVector<CarPaintSlot> carPaintSlots(const fls::CarModel &model, const fls::LiveryPaintState &paint,
                                   int lodIndex, const QHash<int, int> &partSelections) {
@@ -45,38 +47,19 @@ QVector<CarPaintSlot> carPaintSlots(const fls::CarModel &model, const fls::Liver
         QStringLiteral("Rear hub"), QStringLiteral("Rear wheel bolts"),
     };
     QVector<CarPaintSlot> paintSlots;
-    QSet<quint64> present = carPaintableBindings(model, lodIndex, partSelections);
-    const bool positional = !paint.game.isEmpty() && paint.game != QStringLiteral("FH6");
-    if (positional) {
-        const auto bindings = present.values();
-        for (quint64 hash : bindings) {
-            if (fls::material_hashes::contains(kWheelPaintGroups, hash)
-                || fls::material_hashes::contains(kFrontWheelPaint, hash)
-                || fls::material_hashes::contains(kRearWheelPaint, hash)) {
-                present.remove(hash);
-                present.insert(kRims);
-            }
-        }
-    }
+    const auto present = carPaintableBindings(model, lodIndex, partSelections);
+
     for (size_t index = 0; index < kLiveryMaterials.size(); ++index) {
         const quint64 hash = kLiveryMaterials[index];
-        if (!present.contains(hash) || (positional && index >= kPositionalBindingCount)) continue;
-        CarPaintSlot slot;
-        slot.name = names[static_cast<qsizetype>(index)];
-        slot.hash = hash;
-        slot.window = hash == kWindowGlass;
-        slot.wheel = fls::material_hashes::contains(kWheelPaintGroups, hash)
-            || fls::material_hashes::contains(kFrontWheelPaint, hash)
-            || fls::material_hashes::contains(kRearWheelPaint, hash);
-        if (slot.wheel && hash != kRims) slot.fallbackHashes.push_back(kRims);
-        if (fls::material_hashes::contains(kDefaultCarPaintGroups, hash) && hash != kBodyPaint)
-            slot.fallbackHashes.push_back(kBodyPaint);
-        paintSlots.push_back(std::move(slot));
+        const auto binding = present.constFind(hash);
+        if (binding == present.cend()) continue;
+        paintSlots.push_back({names[static_cast<qsizetype>(index)], *binding,
+                              fls::isWheelPaintBinding(hash), hash == kWindowGlass});
     }
     for (const auto &material : paint.materials) {
-        if (material.materialHash != 0 && present.contains(material.materialHash)
-            && !fls::material_hashes::contains(kLiveryMaterials, material.materialHash)) {
-            paintSlots.push_back({QStringLiteral("Paint slot %1").arg(paintSlots.size() + 1), {}, material.materialHash});
+        const auto binding = present.constFind(material.materialHash);
+        if (binding != present.cend() && !fls::material_hashes::contains(kLiveryMaterials, material.materialHash)) {
+            paintSlots.push_back({QStringLiteral("Paint slot %1").arg(paintSlots.size() + 1), *binding});
         }
     }
 

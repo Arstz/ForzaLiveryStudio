@@ -55,6 +55,8 @@ constexpr int kLiveryBaseTexHeight = 1024;
 constexpr int kFinishColorCountRole = Qt::UserRole + 1;
 constexpr int kFinishSpecialRole = Qt::UserRole + 2;
 constexpr quint32 kDefaultManufacturerSelector = 0;
+constexpr quint32 kCustomColorSelector = 0xffffffffu;
+constexpr quint32 kGlossFinish = 1;
 constexpr int kPreviewMenuIconExtent = 18;
 constexpr int kPreviewMenuInset = kUiSpacing + kUiControlBorderWidth;
 constexpr int kPreviewMenuHeaderHeight = kUiControlHeight + 2 * kUiSpacing;
@@ -2096,24 +2098,34 @@ void CarPreviewWidget::setBasePaint(const QColor &color) {
     update();
 }
 
-fls::LiveryPaintMaterial CarPreviewWidget::slotPaint(const CarPaintSlot &slot) const {
-    fls::LiveryPaintMaterial result;
-    result.materialHash = slot.hash;
-    if (project_ == nullptr) return result;
-    const auto &paint = previewPaint_ ? *previewPaint_ : project_->liveryPaint;
-    if (const auto *material = paint.find(slot.hash)) result = *material;
-    if (!result.primary.enabled && result.manufacturerSelector == 0xffffffffu) {
-        for (quint64 fallbackHash : slot.fallbackHashes) {
-            if (const auto *fallback = paint.find(fallbackHash)) {
-                if (fallback->primary.enabled || fallback->manufacturerSelector != 0xffffffffu) {
-                    result.primary = fallback->primary;
-                    result.secondary = fallback->secondary;
-                    result.manufacturerSelector = fallback->manufacturerSelector;
-                    break;
-                }
-            }
+void CarPreviewWidget::prepareSharedWheelPaint(fls::Project &destination) const {
+    QVector<fls::LiveryPaintMaterial> wheels;
+    const auto &paint = destination.liveryPaint;
+    if (!hasModel() || project_ == nullptr || project_->carId != destination.carId) return;
+    if (paint.positionalSource.isEmpty()
+        && !matchesTargetCar(destination.carId, model_, loadedCarPath_, loadedCarGame_)) return;
+
+    for (const auto &controls : paintControls_) {
+        if (!controls.slot.wheel) continue;
+        auto material = slotPaint(controls.slot);
+        const auto finish = std::find_if(paintFinishChoices_.cbegin(), paintFinishChoices_.cend(),
+            [&material](const CarPaintFinish &choice) { return choice.code == material.finish; });
+        if (finish != paintFinishChoices_.cend()) {
+            if (finish->colorCount < 2) material.secondary = {};
+            if (finish->colorCount == 0) material.primary = {};
         }
+        wheels.push_back(material);
     }
+    fls::applySharedWheelPaint(destination.liveryPaint, wheels);
+}
+
+fls::LiveryPaintMaterial CarPreviewWidget::slotPaint(const CarPaintSlot &slot) const {
+    if (project_ == nullptr) return {slot.hash()};
+    const auto &paint = previewPaint_ ? *previewPaint_ : project_->liveryPaint;
+    auto result = fls::resolvePaint(&paint, slot.bindings).value_or(fls::LiveryPaintMaterial{});
+    result.materialHash = slot.hash();
+    if (!slot.window && result.finish == 0 && result.manufacturerSelector == kCustomColorSelector
+        && (result.primary.enabled || result.secondary.enabled)) result.finish = kGlossFinish;
 
     return result;
 }
@@ -2121,18 +2133,16 @@ fls::LiveryPaintMaterial CarPreviewWidget::slotPaint(const CarPaintSlot &slot) c
 QVector<PaintColorPreset> CarPreviewWidget::slotManufacturerColors(const CarPaintSlot &slot, bool secondary) const {
     if (loadedCarId_ == 0) return {};
 
-    return carManufacturerColors(loadedCarGame_, loadedCarId_, slot.hash, secondary);
+    return carManufacturerColors(loadedCarGame_, loadedCarId_, slot.hash(), secondary);
 }
 
 PaintColorSwatch CarPreviewWidget::slotSwatch(const CarPaintSlot &slot, bool secondary) const {
     const fls::LiveryPaintMaterial material = slotPaint(slot);
-    const bool positional = project_ != nullptr && !project_->liveryPaint.game.isEmpty()
-        && project_->liveryPaint.game != QStringLiteral("FH6");
-    const bool stockBody = project_ != nullptr && !secondary && slot.hash == fls::material_hashes::binding::kBodyPaint
-        && project_->liveryPaint.find(slot.hash) == nullptr;
+    const bool stockBody = project_ != nullptr && !secondary && slot.hash() == fls::material_hashes::binding::kBodyPaint
+        && project_->liveryPaint.find(slot.hash()) == nullptr;
     const quint32 selector = stockBody ? kDefaultManufacturerSelector : material.manufacturerSelector;
-    if (project_ != nullptr && selector != 0xffffffffu
-        && (positional || !material.primary.enabled)) {
+    if (project_ && selector != kCustomColorSelector && (!material.primary.enabled
+        || fls::usesPositionalPaintSelectors(previewPaint_ ? *previewPaint_ : project_->liveryPaint))) {
         const auto &paint = previewPaint_ ? *previewPaint_ : project_->liveryPaint;
         for (const PaintColorPreset &preset : slotManufacturerColors(slot, secondary)) {
             if (preset.index != static_cast<int>(selector)) continue;
@@ -2146,8 +2156,8 @@ PaintColorSwatch CarPreviewWidget::slotSwatch(const CarPaintSlot &slot, bool sec
 
     if (slot.window) return {QColor(Qt::black)};
 
-    return {slot.hash == fls::material_hashes::binding::kBodyPaint
-        || slot.fallbackHashes.contains(fls::material_hashes::binding::kBodyPaint) ? basePaint_ : defaultPreviewCarColor()};
+    return {slot.hash() == fls::material_hashes::binding::kBodyPaint
+        || slot.inheritsBody() ? basePaint_ : defaultPreviewCarColor()};
 }
 
 void CarPreviewWidget::chooseSlotColor(const CarPaintSlot &slot, bool secondary, QWidget *anchor) {
@@ -2155,7 +2165,7 @@ void CarPreviewWidget::chooseSlotColor(const CarPaintSlot &slot, bool secondary,
     if (paintPopup_) paintPopup_->close();
     auto manufacturerColors = slotManufacturerColors(slot, secondary);
     QVector<PaintColorPreset> swatches;
-    const bool bodyPrimary = slot.hash == fls::material_hashes::binding::kBodyPaint && !secondary;
+    const bool bodyPrimary = slot.hash() == fls::material_hashes::binding::kBodyPaint && !secondary;
     if (bodyPrimary) {
         for (auto &preset : manufacturerColors) {
             if (!preset.dependentSlots.isEmpty()) preset.enabled = loadedCarId_ == project_->carId;
@@ -2192,29 +2202,32 @@ void CarPreviewWidget::chooseSlotColor(const CarPaintSlot &slot, bool secondary,
             popup->close();
             return;
         }
-        if (!releaseBodyStripes(slot.hash)
+        if (!releaseBodyStripes(slot.hash())
             && color.rgb() == slotSwatch(slot, secondary).color.rgb()) return;
         const auto previous = slotPaint(slot);
-        const bool positional = !project_->liveryPaint.game.isEmpty() && project_->liveryPaint.game != QStringLiteral("FH6");
-        const bool manufacturer = previous.manufacturerSelector != 0xffffffffu && (positional || !previous.primary.enabled);
+        const bool manufacturer = previous.manufacturerSelector != kCustomColorSelector && (!previous.primary.enabled
+            || fls::usesPositionalPaintSelectors(previewPaint_ ? *previewPaint_ : project_->liveryPaint));
         const QColor primary = slotSwatch(slot, false).color;
         const QColor otherColor = manufacturer ? slotSwatch(slot, true).color : QColor();
         if (bodyPrimary) {
             for (const PaintControls &controls : paintControls_) {
-                if (!controls.slot.fallbackHashes.contains(fls::material_hashes::binding::kBodyPaint)) continue;
-                const quint64 hash = controls.slot.hash;
+                if (!controls.slot.inheritsBody()) continue;
+                const quint64 hash = controls.slot.hash();
                 const auto *child = project_->liveryPaint.find(hash);
-                if (child == nullptr || (!child->primary.enabled && child->manufacturerSelector == 0xffffffffu)) {
-                    const CarPaintSlot childSlot = {QString(), {fls::material_hashes::binding::kBodyPaint}, hash};
-                    project_->liveryPaint.setColorBgra(hash, false, opaqueBgra(slotSwatch(childSlot, false).color));
+                if (child == nullptr || (!child->primary.enabled && child->manufacturerSelector == kCustomColorSelector)) {
+                    project_->liveryPaint.setColorBgra(hash, false, opaqueBgra(slotSwatch(controls.slot, false).color));
                 }
             }
         }
-        auto &material = project_->liveryPaint.ensure(slot.hash);
+        auto &material = project_->liveryPaint.ensure(slot.hash());
+        if (slot.wheel && !material.primary.enabled && material.manufacturerSelector == kCustomColorSelector
+            && material.finish == 0) material = previous;
         if (secondary && (!material.primary.enabled || manufacturer)) material.primary = {true, opaqueBgra(primary)};
         if (!secondary && manufacturer && material.secondary.enabled) material.secondary.bgra = opaqueBgra(otherColor);
-        project_->liveryPaint.setColorBgra(slot.hash, secondary, opaqueBgra(color));
-        if (!slot.window && material.finish == 0) material.finish = 1;
+        project_->liveryPaint.setColorBgra(slot.hash(), secondary, opaqueBgra(color));
+        if (!slot.window && material.finish == 0) {
+            material.finish = previous.finish != 0 ? previous.finish : kGlossFinish;
+        }
         state_->noteProjectPaintChanged();
     };
     connect(popup, &PaintColorPopup::colorChanged, this, setRgb);
@@ -2249,26 +2262,23 @@ void CarPreviewWidget::chooseSlotColor(const CarPaintSlot &slot, bool secondary,
 void CarPreviewWidget::chooseSlotFinish(quint64 hash, quint32 finish) {
     if (!state_ || project_ == nullptr || !project_->isLivery || state_->project() != project_) return;
     const auto found = std::find_if(paintControls_.cbegin(), paintControls_.cend(), [hash](const PaintControls &controls) {
-        return controls.slot.hash == hash;
+        return controls.slot.hash() == hash;
     });
-    if (found == paintControls_.cend()) return;
+    if (found == paintControls_.cend() || found->slot.window) return;
+    if (finish != 0 && finish == slotPaint(found->slot).finish) return;
     state_->beginProjectEdit();
-    if (finish != slotPaint(found->slot).finish) {
-        releaseBodyStripes(hash);
-    }
+    releaseBodyStripes(hash);
     const QColor primary = slotSwatch(found->slot, false).color;
     const QColor secondary = slotSwatch(found->slot, true).color;
-    const auto previous = slotPaint(found->slot);
-    const bool positional = !project_->liveryPaint.game.isEmpty() && project_->liveryPaint.game != QStringLiteral("FH6");
-    const bool manufacturer = previous.manufacturerSelector != 0xffffffffu && (positional || !previous.primary.enabled);
     auto &material = project_->liveryPaint.ensure(hash);
-    material.finish = finish;
-    if (finish != 0) {
-        material.manufacturerSelector = 0xffffffffu;
-        if (!material.primary.enabled || manufacturer) material.primary = {true, opaqueBgra(primary)};
+    if (finish == 0) {
+        material = {hash, {}, {}, kDefaultManufacturerSelector, 0};
+    } else {
         const int index = found->material->findData(finish);
-        if (found->material->itemData(index, kFinishColorCountRole).toInt() > 1 && (!material.secondary.enabled || manufacturer))
-            material.secondary = {true, opaqueBgra(secondary)};
+        const int colorCount = found->material->itemData(index, kFinishColorCountRole).toInt();
+        material = {hash, {}, {}, kCustomColorSelector, finish};
+        if (colorCount > 0) material.primary = {true, opaqueBgra(primary)};
+        if (colorCount > 1) material.secondary = {true, opaqueBgra(secondary)};
     }
     state_->commitProjectEdit();
     state_->noteProjectPaintChanged();
@@ -2334,7 +2344,7 @@ void CarPreviewWidget::rebuildColorsPanel() {
         controls.material->setItemData(0, 1, kFinishColorCountRole);
         if (!slot.window) {
             for (const CarPaintFinish &finish : paintFinishChoices_) {
-                if (slot.wheel && !finish.wheelsAllowed) continue;
+                if (finish.code == 0 || (slot.wheel && !finish.wheelsAllowed)) continue;
                 controls.material->addItem(finish.name, finish.code);
                 controls.material->setItemData(controls.material->count() - 1, finish.colorCount, kFinishColorCountRole);
                 controls.material->setItemData(controls.material->count() - 1, finish.special, kFinishSpecialRole);
@@ -2353,7 +2363,7 @@ void CarPreviewWidget::rebuildColorsPanel() {
         };
         controls.primary = addColorButton(false);
         controls.secondary = addColorButton(true);
-        connect(controls.material, qOverload<int>(&QComboBox::activated), this, [this, combo = controls.material, hash = slot.hash](int index) {
+        connect(controls.material, qOverload<int>(&QComboBox::activated), this, [this, combo = controls.material, hash = slot.hash()](int index) {
             chooseSlotFinish(hash, combo->itemData(index).toUInt());
         });
         paintLayout_->addWidget(row);
@@ -2367,8 +2377,7 @@ void CarPreviewWidget::syncPaintControls() {
     if (project_ == nullptr || !project_->isLivery || !state_ || state_->project() != project_) return;
     for (const PaintControls &controls : paintControls_) {
         const auto material = slotPaint(controls.slot);
-        const quint32 finish = controls.slot.window ? 0 : material.finish != 0 ? material.finish
-            : material.manufacturerSelector != 0xffffffffu ? 0 : 1;
+        const quint32 finish = controls.slot.window ? 0 : material.finish;
         int index = controls.material->findData(finish);
         if (index < 0) {
             controls.material->addItem(QStringLiteral("Material %1").arg(finish), finish);
@@ -2395,6 +2404,10 @@ void CarPreviewWidget::updateCarColorControl() {
     const auto *paint = project_ != nullptr && project_->isLivery ? &project_->liveryPaint : nullptr;
     previewPaint_ = paint != nullptr && loadedCarId_ == project_->carId && !loadedCarGame_.isEmpty()
         ? fls::manufacturerPaintForGame(*paint, project_->carId, loadedCarGame_) : std::nullopt;
+    if (paint && !paint->positionalSource.isEmpty()) {
+        if (!previewPaint_) previewPaint_ = *paint;
+        fls::expandPositionalWheelPaint(*previewPaint_);
+    }
     if (previewPaint_) paint = &*previewPaint_;
     const auto color = paint != nullptr ? paint->defaultCarColorBgra() : std::nullopt;
     basePaint_ = color ? colorFromBgra(*color) : defaultPreviewCarColor();

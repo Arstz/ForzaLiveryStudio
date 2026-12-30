@@ -131,6 +131,49 @@ void testAuthored() {
     require(rejected, "independent axle paint cannot silently become shared paint");
 }
 
+void testSharedWheelPaint() {
+    auto project = authoredProject();
+    project.liveryPaint = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(project)).paint;
+    auto &paint = project.liveryPaint;
+    QVector<fls::LiveryPaintMaterial> wheels;
+    for (const auto &axle : {kFrontWheelPaint, kRearWheelPaint}) {
+        for (quint64 hash : axle) {
+            if (hash == kRearWheelPaint[3]) continue;
+            paint.setColorBgra(hash, false, kBlue);
+            auto &material = paint.ensure(hash);
+            material.finish = 2;
+            wheels.push_back(material);
+        }
+    }
+    wheels.front().secondary.bgra = kYellow;
+    fls::applySharedWheelPaint(paint, wheels);
+    for (const auto &target : kPositionalGames) {
+        const auto raw = fls::encodeGameLiveryPayload(project, target.version);
+        const auto exported = fls::parseInflatedLiveryPayload(raw).paint;
+        verifyColor(exported, kRims, kBlue);
+        require(exported.find(kRims)->finish == 2, "shared wheel finish changed");
+    }
+    paint.setColorBgra(kRims2, false, kGreen);
+    paint.setColorBgra(kRimsInner, false, kYellow);
+    const auto block = fls::encodePositionalPaint(project, 34, "FH5");
+    auto expanded = fls::decodePositionalPaint(block, "FH5");
+    fls::expandPositionalWheelPaint(expanded);
+    verifyColor(expanded, kRims, kBlue);
+    verifyColor(expanded, kRims2, kGreen);
+    verifyColor(expanded, kRimsInner, kYellow);
+    auto converted = project;
+    converted.liveryPaint = fls::decodePositionalPaint(block, "FH5");
+    const auto hashed = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(converted)).paint;
+    for (const auto &axle : {kFrontWheelPaint, kRearWheelPaint}) {
+        verifyColor(hashed, axle[1], kGreen);
+        verifyColor(hashed, axle[2], kYellow);
+    }
+    const auto hash = kRearWheelPaint.front();
+    paint.ensure(hash) = {hash, {}, {}, 0, 0};
+    const auto reopened = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(project)).paint;
+    require(*reopened.find(hash) == *paint.find(hash), "generic rims replaced explicit manufacturer paint");
+}
+
 void testPreservation(const QString &root) {
     int checked = 0;
     const QStringList directories = QDir(root).entryList({"PTG*"}, QDir::Dirs);
@@ -363,6 +406,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         testAuthored();
+        testSharedWheelPaint();
         testOpaqueFields();
         testColorModes();
         for (const auto &target : kPositionalGames) testPositionalStripeTail(target);

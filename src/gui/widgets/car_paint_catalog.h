@@ -6,14 +6,18 @@
 
 #include <QHash>
 
+#include <vector>
+
 namespace gui {
 
 struct CarPaintSlot {
     QString name;
-    QVector<quint64> fallbackHashes;
-    quint64 hash = 0;
+    std::vector<quint64> bindings;
     bool wheel = false;
     bool window = false;
+
+    quint64 hash() const { return bindings.empty() ? 0 : bindings.front(); }
+    bool inheritsBody() const;
 };
 
 struct CarPaintFinish {

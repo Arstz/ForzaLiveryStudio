@@ -1,10 +1,14 @@
 #include "car_paint_catalog.h"
 #include "car_preview_widget.h"
 #include "editor_state.h"
+#include "game_export.h"
+#include "game_paths.h"
+#include "livery_codec.h"
 #include "material_hashes.h"
 #include "paint_color_popup.h"
 #include "paint_database.h"
 #include "positional_paint.h"
+#include "project_codec.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -34,8 +38,8 @@ Widget *control(QObject &parent, const QString &name) {
     return widget;
 }
 
-void chooseMaterial(gui::CarPreviewWidget &preview, quint32 code) {
-    auto *combo = control<QComboBox>(preview, QStringLiteral("paintMaterial.Body"));
+void chooseMaterial(gui::CarPreviewWidget &preview, quint32 code, const QString &slot = QStringLiteral("Body")) {
+    auto *combo = control<QComboBox>(preview, QStringLiteral("paintMaterial.") + slot);
     const int index = combo->findData(code);
     require(index >= 0, "material not offered");
     combo->setCurrentIndex(index);
@@ -69,7 +73,17 @@ fls::CarMesh triangle(quint64 hash) {
     return mesh;
 }
 
-void loadTestCar(gui::CarPreviewWidget &preview, const QString &path = qEnvironmentVariable("FLS_PAINT_TEST_MODEL")) {
+QStringList paintControlNames(gui::CarPreviewWidget &preview) {
+    QStringList names;
+    for (auto *combo : preview.findChildren<QComboBox *>()) {
+        if (combo->objectName().startsWith("paintMaterial.")) names.push_back(combo->objectName().mid(14));
+    }
+
+    return names;
+}
+
+void loadTestCar(gui::CarPreviewWidget &preview, const QString &path = qEnvironmentVariable("FLS_PAINT_TEST_MODEL"),
+                 const QString &game = {}) {
     QEventLoop loop;
     bool loaded = false;
     bool finished = false;
@@ -79,14 +93,10 @@ void loadTestCar(gui::CarPreviewWidget &preview, const QString &path = qEnvironm
         finished = true;
         error = message;
         loop.quit();
-    });
+    }, game);
     if (!finished) loop.exec();
     require(loaded, qPrintable(error));
-    QStringList names;
-    for (auto *combo : preview.findChildren<QComboBox *>()) {
-        if (combo->objectName().startsWith("paintMaterial.")) names.push_back(combo->objectName().mid(14));
-    }
-    std::printf("Active paint slots: %s\n", qPrintable(names.join(", ")));
+    std::printf("Active paint slots: %s\n", qPrintable(paintControlNames(preview).join(", ")));
 }
 
 void testSurfaceSlots() {
@@ -138,7 +148,7 @@ void testSurfaceSlots() {
     model.variantMeshes.push_back(variant);
     const auto hashes = [](const auto &paintSlots) {
         QSet<quint64> result;
-        for (const auto &slot : paintSlots) result.insert(slot.hash);
+        for (const auto &slot : paintSlots) result.insert(slot.hash());
         return result;
     };
     require(hashes(gui::carPaintSlots(model, paint)) == QSet<quint64>{kBodyPaint, kHoodPaint, kOverride9},
@@ -159,8 +169,21 @@ void testSurfaceSlots() {
     model.meshes.push_back(secondaryRim);
     require(hashes(gui::carPaintSlots(model, paint)) == QSet<quint64>{kFrontWheelPaint[2], kRims2},
             "secondary rim used a body or primary-rim binding");
-    paint.game = "FH5";
-    require(hashes(gui::carPaintSlots(model, paint)) == QSet<quint64>{kRims}, "positional wheel slot lost its surface");
+    model.meshes.push_back(front);
+    model.meshes.push_back(secondaryRim);
+    paint.setColorBgra(kRims, false, {12, 34, 56, 255});
+    paint.setColorBgra(kRimsInner, false, {98, 76, 54, 255});
+    for (const auto &game : fls::carModelGames()) {
+        paint.game = game;
+        const auto expanded = gui::carPaintSlots(model, paint);
+        require(expanded.size() == 2 && hashes(expanded) == QSet<quint64>{kFrontWheelPaint[2], kRims2},
+                "source game or duplicate surfaces changed slots");
+        for (const auto &slot : expanded) {
+            const auto resolved = fls::resolvePaint(&paint, slot.bindings);
+            const auto group = slot.hash() == kRims2 ? kRims : kRimsInner;
+            require(resolved && *resolved == *paint.find(group), "wheel inherited the wrong group");
+        }
+    }
 }
 
 void testNoModel() {
@@ -172,7 +195,9 @@ void testNoModel() {
     gui::CarPreviewWidget preview;
     preview.setEditorState(&state);
     preview.setProject(state.project());
-    require(preview.findChildren<QComboBox *>().isEmpty(), "slots exposed before model geometry was available");
+    for (auto *combo : preview.findChildren<QComboBox *>()) {
+        require(!combo->objectName().startsWith("paintMaterial."), "slots exposed before model geometry was available");
+    }
 }
 
 void testCatalog() {
@@ -279,8 +304,9 @@ void testPaintControls() {
     preview.setEditorState(&state);
     preview.setProject(state.project());
     loadTestCar(preview);
-    require(control<QPushButton>(preview, QStringLiteral("paintPrimary.Rims"))->property("paintColor").value<QColor>() != preview.basePaint(),
-            "unpainted rims inherited the body's button color");
+    auto *rim = preview.findChild<QPushButton *>(QStringLiteral("paintPrimary.Front rims"));
+    if (!rim) rim = control<QPushButton>(preview, QStringLiteral("paintPrimary.Rims"));
+    require(rim->property("paintColor").value<QColor>() != preview.basePaint(), "unpainted rims inherited body color");
     for (auto *button : preview.findChildren<QToolButton *>())
         require(button->text() != "PARTS" && button->text() != "LOD", "obsolete preview page still wired");
     auto *secondary = control<QPushButton>(preview, QStringLiteral("paintSecondary.Body"));
@@ -410,6 +436,127 @@ void testManufacturerEditing() {
     closeColor(popup, true);
 }
 
+void testModelBindings(const QString &path, const QString &game) {
+    gui::EditorState state;
+    fls::Project project;
+    project.isLivery = true;
+    project.liveryPaint.game = game;
+    state.setProject(std::move(project));
+    gui::CarPreviewWidget preview;
+    preview.setLoadCarTextures(false);
+    preview.setEditorState(&state);
+    preview.setProject(state.project());
+    loadTestCar(preview, path, game);
+    const auto controls = paintControlNames(preview);
+    require(!controls.isEmpty() && QSet<QString>(controls.begin(), controls.end()).size() == controls.size(),
+            "missing or repeated material controls");
+    for (const auto &source : {QString(), QStringLiteral("FM5"), QStringLiteral("FH5"), QStringLiteral("FH6")}) {
+        state.project()->liveryPaint.game = source;
+        state.noteProjectPaintChanged();
+        require(paintControlNames(preview) == controls, "source game changed the active surfaces");
+        require(state.project()->liveryPaint.materials.isEmpty(), "panel refresh wrote paint");
+    }
+}
+
+void testSharedWheelExport(const QString &path, int carId, const QString &source) {
+    using namespace fls::material_hashes::binding;
+    gui::EditorState state;
+    fls::Project project;
+    project.isLivery = true;
+    project.carId = carId;
+    if (source.isEmpty()) {
+        project.liveryPaint = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(project)).paint;
+    } else {
+        const auto payload = fls::readLiveryPayload(source);
+        project.carId = payload.carId;
+        project.liveryPaint = payload.paint;
+    }
+    const auto initial = project.liveryPaint;
+    state.setProject(std::move(project));
+    gui::CarPreviewWidget preview;
+    preview.setEditorState(&state);
+    preview.setProject(state.project());
+    loadTestCar(preview, path);
+    QStringList wheels;
+    for (const auto &name : paintControlNames(preview)) {
+        if (name.startsWith("Front ") || name.startsWith("Rear ")
+            || name.startsWith("Rim") || name.startsWith("Wheel detail")) {
+            wheels.push_back(name);
+        }
+    }
+    require(wheels.size() > 1, "missing wheel controls");
+    require(state.project()->liveryPaint == initial, "model load changed saved paint");
+    if (!source.isEmpty()) {
+        const auto *shared = initial.find(kRims);
+        require(shared && shared->primary.enabled, "expected shared custom rims");
+        auto expanded = initial;
+        fls::expandPositionalWheelPaint(expanded);
+        for (const auto &name : wheels) {
+            const auto *group = name == "Rims 2" || name.endsWith("rim group 2") ? expanded.find(kRims2)
+                : name.endsWith("rim barrel", Qt::CaseInsensitive) ? expanded.find(kRimsInner) : shared;
+            if (!group) group = shared;
+            require(control<QComboBox>(preview, "paintMaterial." + name)->currentData().toUInt() == group->finish,
+                    "wheel control lost the inherited finish");
+            const auto color = control<QPushButton>(preview, "paintPrimary." + name)->property("paintColor").value<QColor>();
+            const auto &bgra = group->primary.bgra;
+            require(color == QColor(bgra[2], bgra[1], bgra[0]), "wheel control lost the inherited color");
+        }
+        auto original = *state.project();
+        preview.prepareSharedWheelPaint(original);
+        require(original.liveryPaint == initial, "unaltered shared paint was rewritten");
+        chooseMaterial(preview, 2, "Front rims");
+        const auto exported = fls::parseInflatedLiveryPayload(fls::encodeCLiveryPayload(*state.project())).paint;
+        require(exported.find(kFrontWheelPaint.front())->finish == 2
+            && exported.find(kRearWheelPaint.front())->finish == shared->finish
+            && exported.find(kRimsLip)->primary == shared->primary, "wheel edit displaced inherited paint");
+        state.undo();
+        require(state.project()->liveryPaint == initial, "undo lost shared paint");
+        if (wheels.contains("Rims 2")) {
+            chooseMaterial(preview, 2, "Rims 2");
+            auto modified = *state.project();
+            preview.prepareSharedWheelPaint(modified);
+            const auto block = fls::encodePositionalPaint(modified, 34, "FH5");
+            auto reopened = fls::decodePositionalPaint(block, "FH5");
+            fls::expandPositionalWheelPaint(reopened);
+            require(reopened.find(kRims2)->finish == 2 && *reopened.find(kRims) == *shared,
+                    "group edit changed primary wheel paint");
+            require(block.mid(1 + 31 * 40, 40) == initial.positionalSource.mid(1 + 31 * 40, 40)
+                && block.mid(1 + 33 * 40, 40) == initial.positionalSource.mid(1 + 33 * 40, 40),
+                "group edit overwrote retained wheel records");
+            state.undo();
+        }
+        for (const auto &name : wheels) chooseMaterial(preview, 0, name);
+    }
+    for (const auto &name : wheels) chooseMaterial(preview, 2, name);
+    const auto edited = state.project()->liveryPaint;
+    auto destination = *state.project();
+    preview.prepareSharedWheelPaint(destination);
+    const auto raw = fls::encodeGameLiveryPayload(destination, fls::ExportGameVersion::Motorsport7);
+    const auto paint = fls::parseInflatedLiveryPayload(raw).paint;
+    require(paint.find(kRims) && paint.find(kRims)->finish == 2, "shared wheel finish lost");
+    require(state.project()->liveryPaint == edited, "export edited source paint");
+    chooseMaterial(preview, 0, wheels.front());
+    require(control<QComboBox>(preview, "paintMaterial." + wheels.front())->currentData().toUInt() == 0,
+            "manufacturer choice reverted to custom paint");
+    destination = *state.project();
+    bool rejected = false;
+    try {
+        preview.prepareSharedWheelPaint(destination);
+        fls::encodePositionalPaint(destination, 30, QStringLiteral("FM7"));
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    require(rejected, "mixed visible wheel finishes exported as shared paint");
+    state.undo();
+    require(state.project()->liveryPaint == edited, "undo lost custom paint");
+    for (const auto &name : wheels) chooseMaterial(preview, 0, name);
+    destination = *state.project();
+    preview.prepareSharedWheelPaint(destination);
+    const auto *rim = destination.liveryPaint.find(kRims);
+    require(rim && rim->finish == 0 && rim->manufacturerSelector == 0
+        && !rim->primary.enabled && !rim->secondary.enabled, "manufacturer reset retained custom paint");
+}
+
 void testModelSwitch(const QString &first, const QString &second) {
     using namespace fls::material_hashes::binding;
     gui::EditorState state;
@@ -444,6 +591,13 @@ int main(int argc, char **argv) {
         testCatalog();
         testSurfaceSlots();
         testNoModel();
+        if (argc == 4 && app.arguments()[1] == QStringLiteral("--slot-model")) {
+            testModelBindings(app.arguments()[2], app.arguments()[3]);
+        }
+        if (argc == 4 && app.arguments()[1] == QStringLiteral("--wheel-model")) {
+            const int id = app.arguments()[3].toInt();
+            testSharedWheelExport(app.arguments()[2], id, id ? QString() : app.arguments()[3]);
+        }
         if (!qEnvironmentVariableIsEmpty("FLS_PAINT_TEST_MODEL")) {
             testPaintControls();
             testManufacturerEditing();

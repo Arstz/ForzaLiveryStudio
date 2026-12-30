@@ -250,9 +250,11 @@ takes precedence over retained custom color bytes. Custom paint uses selector
 The editable positional bindings cover body, hood, mirrors, spoiler, brakes,
 rims, and glass, including the corresponding body-panel color groups. Native
 paint blocks remain project metadata so scalar fields and unmapped records
-survive project persistence and native export. Whole-wheel edits update the
-extended wheel records together; independent axle paint requires a destination
-with separate axle bindings.
+survive project persistence and native export. The extended layout stores rim
+group 2 at slot 30 and the barrel at slot 32. Model-specific wheel bindings
+inherit the corresponding group paint, falling back to the shared rims.
+Export compares the active wheel surfaces that share a destination record.
+Independent axle paint requires a destination with separate axle bindings.
 
 `assets/cars/paint_colors.json` stores per-title GameDB manufacturer palettes,
 color classifications, secondary and stripe exceptions, special-color values,

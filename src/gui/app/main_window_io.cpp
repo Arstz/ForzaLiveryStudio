@@ -736,6 +736,10 @@ bool MainWindow::exportFolderImpl(const QString &folder, fls::ExportGameVersion 
     }
     try {
         fls::Project exportProject = state_->project_;
+        if (exportProject.isLivery && game != fls::ExportGameVersion::Horizon6
+            && !fls::isXbox360ExportGame(game) && carPreview_ != nullptr) {
+            carPreview_->prepareSharedWheelPaint(exportProject);
+        }
         const bool artworkChanged = fls::prepareExportLayers(exportProject, game, choices);
         const bool webp = game == fls::ExportGameVersion::Horizon6;
         const char *imageFormat = webp ? "WEBP" : "PNG";

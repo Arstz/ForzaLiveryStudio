@@ -10,6 +10,7 @@
 #include <QtGlobal>
 
 #include <optional>
+#include <vector>
 
 namespace fls {
 
@@ -23,6 +24,10 @@ struct ManufacturerPaintPreset {
 
 enum class ManufacturerPaintColorSource { Material, Palette };
 
+bool isWheelPaintBinding(quint64 hash);
+bool usesPositionalPaintSelectors(const LiveryPaintState &paint);
+bool hasSelectedPaint(const LiveryPaintMaterial &paint);
+std::optional<LiveryPaintMaterial> resolvePaint(const LiveryPaintState *paint, const std::vector<quint64> &bindings);
 QJsonObject gamePaintDatabase(const QString &game);
 QJsonArray manufacturerPaletteColors(const QString &game, int carId);
 QJsonObject manufacturerMaterialColors(const QString &game);

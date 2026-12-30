@@ -3,11 +3,13 @@
 #include "model_geometry.h"
 
 #include <QHash>
-#include <QSet>
+#include <vector>
 
 namespace gui {
 
-QSet<quint64> carPaintableBindings(const fls::CarModel &model, int lodIndex,
-                                 const QHash<int, int> &partSelections);
+using CarPaintBindings = QHash<quint64, std::vector<quint64>>;
+
+CarPaintBindings carPaintableBindings(const fls::CarModel &model, int lodIndex,
+                                     const QHash<int, int> &partSelections);
 
 } // namespace gui
